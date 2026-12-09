@@ -1,0 +1,7 @@
+{
+  "enabled": true,
+  "channels": [
+    { "id": "UCxxxxxxxxxxxxxxxxxxxxxx", "title": "Your first channel" },
+    { "id": "UCyyyyyyyyyyyyyyyyyyyyyy", "title": "Your second channel" }
+  ]
+}

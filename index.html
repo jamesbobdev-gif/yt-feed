@@ -149,6 +149,36 @@
   .track .t-sub { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
   .track .t-sub .ch { color: var(--green); }
 
+  /* Daily upload gate */
+  #gate { padding: 56px 24px; display: grid; place-items: center; }
+  #gate .box {
+    width: min(560px, 100%); background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; padding: 28px; box-shadow: var(--shadow-lift);
+  }
+  #gate h2 { font-size: 22px; font-weight: 800; margin: 6px 0 4px; }
+  #gate .lead { color: var(--muted); margin-bottom: 18px; }
+  .gate-row {
+    display: flex; gap: 12px; align-items: center; padding: 12px 14px;
+    border-radius: 12px; background: var(--surface-2); margin-bottom: 8px;
+  }
+  .gate-row .mark { font-size: 18px; width: 22px; text-align: center; flex: none; }
+  .gate-row.done .mark { color: var(--green); }
+  .gate-row:not(.done) .mark { color: #ff6b81; }
+  .gate-row .name { font-weight: 600; }
+  .gate-row .detail { color: var(--muted); font-size: 12.5px; }
+  #gate .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
+  #gate button, #gateAdd button {
+    padding: 9px 18px; border-radius: 10px; border: none; cursor: pointer; font-weight: 600;
+    background: linear-gradient(135deg, var(--pink), var(--pink-2)); color: #fff;
+  }
+  #gate button:disabled { opacity: .5; cursor: wait; }
+  #gateAdd { display: flex; gap: 8px; margin-top: 18px; }
+  #gateAdd input {
+    flex: 1; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); outline: none; font-size: 14px;
+  }
+  #gateMsg { color: var(--muted); font-size: 13px; }
+
   #empty { padding: 72px 24px; text-align: center; color: var(--muted); }
   #empty b { color: var(--text); font-size: 17px; }
 
@@ -233,6 +263,22 @@
 <div id="chips"></div>
 <div id="grid"></div>
 <div id="musicList" hidden></div>
+<div id="gate" hidden>
+  <div class="box">
+    <div style="font-size:34px">🔒</div>
+    <h2>Feed locked</h2>
+    <p class="lead">Post today's upload on each of your channels to unlock it. Music still works.</p>
+    <div id="gateRows"></div>
+    <div class="actions">
+      <button id="gateCheck">Check again</button>
+      <span id="gateMsg"></span>
+    </div>
+    <form id="gateAdd">
+      <input id="gateInput" placeholder="Add one of YOUR channels: @handle or URL" autocomplete="off">
+      <button type="submit">Add</button>
+    </form>
+  </div>
+</div>
 <div id="empty" hidden>
   <p style="font-size:40px">📺</p>
   <p><b>Nothing here yet.</b></p>
@@ -273,6 +319,7 @@ let tracks = [];            // music-section items, merged + sorted
 const storedSection = localStorage.getItem("section");
 let section = (storedSection === "videos" || storedSection === "music") ? storedSection : "videos";
 let activeChannel = null;   // chip filter (per current section)
+let gate = null;             // daily upload gate status from /api/gate
 const watched = new Set(JSON.parse(localStorage.getItem("watched") || "[]"));
 
 function saveWatched() {
@@ -314,8 +361,35 @@ async function fetchAll(jobs, concurrency = 3) {
   return results;
 }
 
+async function loadGate(force) {
+  try {
+    gate = await (await fetch("/api/gate" + (force ? "?force=1" : ""))).json();
+  } catch { gate = { unlocked: false, channels: [], error: true }; }
+}
+const locked = () => !gate || !gate.unlocked;
+
+function renderGate() {
+  const rows = $("#gateRows");
+  rows.innerHTML = "";
+  if (!gate || !gate.channels || !gate.channels.length) {
+    rows.innerHTML = `<p class="gate-row"><span class="mark">＋</span>
+      <span>Add your channels below. The feed opens once each one has an upload dated today.</span></p>`;
+  }
+  for (const c of (gate?.channels || [])) {
+    const r = document.createElement("div");
+    r.className = "gate-row" + (c.done ? " done" : "");
+    r.innerHTML = `<span class="mark">${c.done ? "✓" : "✕"}</span>
+      <div><div class="name"></div><div class="detail"></div></div>`;
+    r.querySelector(".name").textContent = c.title;
+    r.querySelector(".detail").textContent = c.done
+      ? "Posted today: " + (c.video?.title || "")
+      : (c.error ? "Couldn't check: " + c.error : "Nothing posted today yet");
+    rows.appendChild(r);
+  }
+}
+
 async function refresh() {
-  const vids = channels.filter(c => groupOf(c) === "video");
+  const vids = locked() ? [] : channels.filter(c => groupOf(c) === "video");
   const mus = channels.filter(c => groupOf(c) === "music");
   $("#status").textContent = channels.length ? "Loading…" : "";
   const jobs = [
@@ -334,7 +408,11 @@ function render() {
   document.querySelectorAll("#tabs button").forEach(b =>
     b.classList.toggle("active", b.dataset.sec === section));
 
-  $("#grid").style.display = section === "videos" ? "" : "none";
+  const gated = section === "videos" && locked();
+  $("#grid").style.display = section === "videos" && !gated ? "" : "none";
+  $("#gate").hidden = !gated;
+  $("#chips").hidden = gated;
+  if (gated) renderGate();
   $("#musicList").hidden = section !== "music";
 
   $("#addInput").placeholder = section === "music"
@@ -366,7 +444,8 @@ function render() {
     chips.appendChild(c);
   }
 
-  $("#empty").hidden = secChannels.length > 0;
+  $("#empty").hidden = gated || secChannels.length > 0;
+  if (gated) return;
   if (section === "videos") renderVideos();
   else renderMusic();
 }
@@ -564,7 +643,35 @@ $("#addForm").onsubmit = async (e) => {
   refresh();
 };
 
-(async () => { await loadChannels(); refresh(); })();
+/* ---------- daily upload gate ---------- */
+$("#gateCheck").onclick = async () => {
+  $("#gateCheck").disabled = true;
+  $("#gateMsg").textContent = "Checking YouTube…";
+  const wasLocked = locked();
+  await loadGate(true);
+  $("#gateCheck").disabled = false;
+  $("#gateMsg").textContent = locked() ? "Still locked. YouTube can take a few minutes to show a new upload." : "";
+  if (wasLocked && !locked()) refresh(); else render();
+};
+$("#gateAdd").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = $("#gateInput").value.trim();
+  if (!input) return;
+  $("#gateMsg").textContent = "Finding channel…";
+  const res = await fetch("/api/gate/channels", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ input }),
+  });
+  const data = await res.json();
+  if (!res.ok) { $("#gateMsg").textContent = data.error || "Couldn't add that channel."; return; }
+  $("#gateInput").value = "";
+  $("#gateMsg").textContent = "Added " + data.title + ". Checking…";
+  await loadGate(true);
+  $("#gateMsg").textContent = "";
+  if (!locked()) refresh(); else render();
+};
+
+(async () => { await Promise.all([loadChannels(), loadGate()]); refresh(); })();
 
 // Keep an open tab current: refetch every 30 min, and when the tab regains
 // focus (throttled so quick tab-switching doesn't hammer the server).
@@ -572,7 +679,7 @@ let lastRefresh = Date.now();
 async function refreshIfStale(minAge) {
   if (Date.now() - lastRefresh < minAge) return;
   lastRefresh = Date.now();
-  await loadChannels();
+  await Promise.all([loadChannels(), loadGate()]);  // re-locks after midnight
   refresh();
 }
 setInterval(() => refreshIfStale(29 * 60 * 1000), 30 * 60 * 1000);
