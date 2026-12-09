@@ -1,6 +1,7 @@
 # Personal / machine-specific — copy the .example.* templates and edit them.
 channels.json
 playlists.json
+gate.json
 Start My Feed.vbs
 watchdog.vbs
 

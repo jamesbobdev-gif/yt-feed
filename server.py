@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ PORT = 3007
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CHANNELS_FILE = os.path.join(ROOT, "channels.json")
 PLAYLISTS_FILE = os.path.join(ROOT, "playlists.json")
+GATE_FILE = os.path.join(ROOT, "gate.json")
 FEED_TTL = 1800  # seconds; how long a channel's video list is cached
 PLAYLIST_TTL = 6 * 3600  # playlists change rarely; cache them longer
 MAX_CHANNELS = 20  # hard cap across both sections; adding past this is rejected
@@ -28,6 +30,19 @@ MAX_CHANNELS = 20  # hard cap across both sections; adding past this is rejected
 # ("1 month ago"), so 35 days keeps everything labeled up to "1 month ago"
 # and drops "2 months ago" and older.
 MAX_AGE_DAYS = 35
+# Daily upload gate: the Videos feed stays locked until every channel in
+# gate.json has a public upload (video or Short) dated today, local time.
+GATE_TTL_LOCKED = 300   # re-check YouTube at most every 5 min while locked
+GATE_FORCE_MIN = 30     # "Check again" button can't re-scrape faster than this
+GATE_MAX_CHANNELS = 5
+GATE_CANDIDATES = 3     # newest N uploads per tab that are checked for today's date
+# Recording check: a real audio/video file saved today in each recordings folder.
+RECORDING_EXTS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma",
+                  ".mp4", ".mov", ".mkv", ".webm", ".avi"}
+RECORDING_MIN_MB = 1.0  # roughly a minute of compressed audio; filters empty/junk files
+DEFAULT_RECORDINGS = [
+    {"title": "Medicare channel recording", "folder": "~/Videos/Medicare Channel/raw"},
+]
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -354,6 +369,227 @@ def resolve_channel(user_input: str) -> dict:
     return {"id": cid, "title": title}
 
 
+# ---------------------------------------------------------------- upload gate
+# Locks the Videos feed until each of YOUR channels (gate.json) has a public
+# upload published today. Checked against YouTube itself, not self-report.
+
+_gate_cache = {"at": 0.0, "day": None, "status": None}
+_gate_lock = threading.Lock()  # one YouTube check at a time
+_publish_cache = {}  # video id -> aware datetime or date (publish dates never change)
+
+
+def load_gate():
+    if os.path.exists(GATE_FILE):
+        with open(GATE_FILE, encoding="utf-8") as f:
+            g = json.load(f)
+    else:
+        g = {}
+    g.setdefault("enabled", True)
+    g.setdefault("channels", [])
+    g.setdefault("recordings", DEFAULT_RECORDINGS)
+    return g
+
+
+def save_gate(gate):
+    with open(GATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(gate, f, indent=2, ensure_ascii=False)
+
+
+def local_today():
+    return datetime.now().astimezone().date()
+
+
+def find_short_ids(node, out):
+    """Video ids from a channel's /shorts tab (shortsLockupViewModel in the
+    current layout, reelItemRenderer in older markup), in page order."""
+    if isinstance(node, dict):
+        sl = node.get("shortsLockupViewModel")
+        if sl:
+            vid = (sl.get("onTap", {}).get("innertubeCommand", {})
+                     .get("reelWatchEndpoint", {}).get("videoId"))
+            if not vid:
+                m = re.search(r"([0-9A-Za-z_-]{11})$", sl.get("entityId", ""))
+                vid = m.group(1) if m else None
+            if vid:
+                out.append(vid)
+        ri = node.get("reelItemRenderer")
+        if ri and ri.get("videoId"):
+            out.append(ri["videoId"])
+        for v in node.values():
+            find_short_ids(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            find_short_ids(v, out)
+
+
+def parse_publish_date(page: str):
+    """Exact publish time from a watch page: an aware datetime when YouTube
+    gives a full timestamp, a plain date when it only gives the day."""
+    for pat in (r'"publishDate":"([^"]+)"', r'"uploadDate":"([^"]+)"',
+                r'itemprop="datePublished" content="([^"]+)"',
+                r'itemprop="uploadDate" content="([^"]+)"'):
+        m = re.search(pat, page)
+        if not m:
+            continue
+        raw = m.group(1)
+        try:
+            if "T" in raw:
+                return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return datetime.strptime(raw[:10], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+    return None
+
+
+def video_publish_date(vid: str):
+    if vid in _publish_cache:
+        return _publish_cache[vid]
+    page = http_get(f"https://www.youtube.com/watch?v={vid}").decode("utf-8", "replace")
+    when = parse_publish_date(page)
+    if when is not None:
+        _publish_cache[vid] = when
+    return when
+
+
+def published_today(when, today) -> bool:
+    if when is None:
+        return False
+    if isinstance(when, datetime):
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return when.astimezone().date() == today
+    return when == today
+
+
+def latest_uploads(cid: str) -> list:
+    """Newest few uploads from /videos and /shorts as (id, title, fallback_iso)."""
+    found = []
+    try:
+        for v in scrape_videos(cid)[:GATE_CANDIDATES]:
+            found.append((v["id"], v["title"], v.get("publishedISO", "")))
+    except Exception:
+        pass  # a channel with only Shorts may have no /videos tab
+    try:
+        page = http_get(f"https://www.youtube.com/channel/{cid}/shorts").decode("utf-8", "replace")
+        ids = []
+        find_short_ids(extract_yt_initial_data(page), ids)
+        seen = set()
+        for vid in ids:
+            if vid in seen:
+                continue
+            seen.add(vid)
+            found.append((vid, "Short", ""))
+            if len(seen) >= GATE_CANDIDATES:
+                break
+    except Exception:
+        pass
+    return found
+
+
+def check_channel_today(ch: dict, today) -> dict:
+    row = {"id": ch["id"], "title": ch.get("title", ch["id"]), "done": False,
+           "video": None, "error": None}
+    try:
+        uploads = latest_uploads(ch["id"])
+    except Exception as e:
+        row["error"] = str(e)
+        return row
+    if not uploads:
+        row["error"] = "Couldn't read this channel's uploads from YouTube"
+        return row
+    for vid, title, fallback_iso in uploads:
+        try:
+            when = video_publish_date(vid)
+        except Exception:
+            when = None
+        if when is None and fallback_iso:  # watch page unreadable: use "3 hours ago"
+            when = datetime.fromisoformat(fallback_iso)
+        if published_today(when, today):
+            row["done"] = True
+            row["video"] = {"id": vid, "title": title}
+            break
+    return row
+
+
+_rec_done = {}  # folder -> (day, row): once found, a later move/delete doesn't re-lock
+
+
+def check_recording_today(rec: dict, today) -> dict:
+    """Done when the folder holds an audio/video file of a real size that was
+    created or saved today (local time)."""
+    folder = os.path.expandvars(os.path.expanduser(rec.get("folder", "")))
+    min_bytes = float(rec.get("min_mb", RECORDING_MIN_MB)) * 1024 * 1024
+    row = {"id": "rec:" + folder, "kind": "recording", "title": rec.get("title") or folder,
+           "done": False, "video": None, "error": None, "detail": ""}
+    prev = _rec_done.get(folder)
+    if prev and prev[0] == today:
+        return prev[1]
+    if not os.path.isdir(folder):
+        row["error"] = "Folder not found: " + folder
+        return row
+    for entry in os.scandir(folder):
+        if not entry.is_file():
+            continue
+        if os.path.splitext(entry.name)[1].lower() not in RECORDING_EXTS:
+            continue
+        st = entry.stat()
+        if st.st_size < min_bytes:
+            continue
+        # On Windows st_ctime is the creation time; take the newer of the two
+        # so a file copied in today (old mtime) still counts.
+        stamp = max(st.st_mtime, st.st_ctime)
+        if datetime.fromtimestamp(stamp).date() == today:
+            row["done"] = True
+            row["detail"] = "Recorded today: " + entry.name
+            _rec_done[folder] = (today, row)
+            return row
+    row["detail"] = "No recording saved today in " + folder
+    return row
+
+
+def gate_status(force=False) -> dict:
+    with _gate_lock:
+        return _gate_status(force)
+
+
+def _gate_status(force=False) -> dict:
+    gate = load_gate()
+    today = local_today()
+    if not gate["enabled"]:
+        return {"enabled": False, "unlocked": True, "date": today.isoformat(), "channels": []}
+    # Local folder checks are cheap: run them on every call, never cached.
+    rec_rows = [check_recording_today(r, today) for r in gate["recordings"]]
+    yt = _channels_status(gate, today, force)
+    rows = rec_rows + yt["channels"]
+    return {
+        "enabled": True,
+        "date": today.isoformat(),
+        "channels": rows,
+        "unlocked": bool(rows) and all(r["done"] for r in rows),
+    }
+
+
+def _channels_status(gate, today, force) -> dict:
+    """YouTube upload checks for gate["channels"], cached (they scrape YouTube)."""
+    c = _gate_cache
+    age = time.time() - c["at"]
+    if c["status"] is not None and c["day"] == today and \
+            [x["id"] for x in c["status"]["channels"]] == [x["id"] for x in gate["channels"]]:
+        if c["status"]["unlocked"]:
+            return c["status"]  # unlocked stays unlocked until midnight
+        if age < (GATE_FORCE_MIN if force else GATE_TTL_LOCKED):
+            return c["status"]
+    rows = [check_channel_today(ch, today) for ch in gate["channels"]]
+    status = {
+        "enabled": True,
+        "date": today.isoformat(),
+        "channels": rows,
+        "unlocked": all(r["done"] for r in rows),
+    }
+    c.update(at=time.time(), day=today, status=status)
+    return status
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
@@ -384,15 +620,21 @@ class Handler(SimpleHTTPRequestHandler):
             cid = qs.get("id", [""])[0]
             if not CID_RE.fullmatch(cid):
                 return self.send_json({"error": "bad channel id"}, 400)
+            is_music = qs.get("all", ["0"])[0] == "1"
+            if not is_music and not gate_status()["unlocked"]:
+                return self.send_json({"error": "locked", "locked": True}, 423)
             try:
                 vids = get_feed(cid)
             except Exception as e:
                 return self.send_json({"error": str(e)}, 502)
-            if qs.get("all", ["0"])[0] != "1":  # music passes all=1
+            if not is_music:  # music passes all=1
                 cutoff = datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)
                 vids = [v for v in vids
                         if v["publishedISO"] and datetime.fromisoformat(v["publishedISO"]) >= cutoff]
             return self.send_json(vids)
+        if parsed.path == "/api/gate":
+            force = parse_qs(parsed.query).get("force", ["0"])[0] == "1"
+            return self.send_json(gate_status(force))
         if parsed.path == "/api/playlists":
             return self.send_json(load_playlists())
         if parsed.path == "/api/playlist":
@@ -413,6 +655,19 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(raw)
         except Exception as e:
             return self.send_json({"error": str(e)}, 400)
+
+        if path == "/api/gate/channels":
+            try:
+                ch = resolve_channel(data.get("input", ""))
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+            gate = load_gate()
+            if not any(c["id"] == ch["id"] for c in gate["channels"]):
+                if len(gate["channels"]) >= GATE_MAX_CHANNELS:
+                    return self.send_json({"error": "Too many channels in the gate"}, 409)
+                gate["channels"].append(ch)
+                save_gate(gate)
+            return self.send_json(ch)
 
         if path == "/api/playlists":
             try:

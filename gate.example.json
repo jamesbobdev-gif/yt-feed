@@ -1,0 +1,7 @@
+{
+  "enabled": true,
+  "recordings": [
+    { "title": "Medicare channel recording", "folder": "~/Videos/Medicare Channel/raw" }
+  ],
+  "channels": []
+}
