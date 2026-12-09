@@ -36,6 +36,13 @@ GATE_TTL_LOCKED = 300   # re-check YouTube at most every 5 min while locked
 GATE_FORCE_MIN = 30     # "Check again" button can't re-scrape faster than this
 GATE_MAX_CHANNELS = 5
 GATE_CANDIDATES = 3     # newest N uploads per tab that are checked for today's date
+# Recording check: a real audio/video file saved today in each recordings folder.
+RECORDING_EXTS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma",
+                  ".mp4", ".mov", ".mkv", ".webm", ".avi"}
+RECORDING_MIN_MB = 1.0  # roughly a minute of compressed audio; filters empty/junk files
+DEFAULT_RECORDINGS = [
+    {"title": "Medicare channel recording", "folder": "~/Videos/Medicare Channel/raw"},
+]
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -379,6 +386,7 @@ def load_gate():
         g = {}
     g.setdefault("enabled", True)
     g.setdefault("channels", [])
+    g.setdefault("recordings", DEFAULT_RECORDINGS)
     return g
 
 
@@ -503,6 +511,42 @@ def check_channel_today(ch: dict, today) -> dict:
     return row
 
 
+_rec_done = {}  # folder -> (day, row): once found, a later move/delete doesn't re-lock
+
+
+def check_recording_today(rec: dict, today) -> dict:
+    """Done when the folder holds an audio/video file of a real size that was
+    created or saved today (local time)."""
+    folder = os.path.expandvars(os.path.expanduser(rec.get("folder", "")))
+    min_bytes = float(rec.get("min_mb", RECORDING_MIN_MB)) * 1024 * 1024
+    row = {"id": "rec:" + folder, "kind": "recording", "title": rec.get("title") or folder,
+           "done": False, "video": None, "error": None, "detail": ""}
+    prev = _rec_done.get(folder)
+    if prev and prev[0] == today:
+        return prev[1]
+    if not os.path.isdir(folder):
+        row["error"] = "Folder not found: " + folder
+        return row
+    for entry in os.scandir(folder):
+        if not entry.is_file():
+            continue
+        if os.path.splitext(entry.name)[1].lower() not in RECORDING_EXTS:
+            continue
+        st = entry.stat()
+        if st.st_size < min_bytes:
+            continue
+        # On Windows st_ctime is the creation time; take the newer of the two
+        # so a file copied in today (old mtime) still counts.
+        stamp = max(st.st_mtime, st.st_ctime)
+        if datetime.fromtimestamp(stamp).date() == today:
+            row["done"] = True
+            row["detail"] = "Recorded today: " + entry.name
+            _rec_done[folder] = (today, row)
+            return row
+    row["detail"] = "No recording saved today in " + folder
+    return row
+
+
 def gate_status(force=False) -> dict:
     with _gate_lock:
         return _gate_status(force)
@@ -513,6 +557,20 @@ def _gate_status(force=False) -> dict:
     today = local_today()
     if not gate["enabled"]:
         return {"enabled": False, "unlocked": True, "date": today.isoformat(), "channels": []}
+    # Local folder checks are cheap: run them on every call, never cached.
+    rec_rows = [check_recording_today(r, today) for r in gate["recordings"]]
+    yt = _channels_status(gate, today, force)
+    rows = rec_rows + yt["channels"]
+    return {
+        "enabled": True,
+        "date": today.isoformat(),
+        "channels": rows,
+        "unlocked": bool(rows) and all(r["done"] for r in rows),
+    }
+
+
+def _channels_status(gate, today, force) -> dict:
+    """YouTube upload checks for gate["channels"], cached (they scrape YouTube)."""
     c = _gate_cache
     age = time.time() - c["at"]
     if c["status"] is not None and c["day"] == today and \
@@ -526,7 +584,7 @@ def _gate_status(force=False) -> dict:
         "enabled": True,
         "date": today.isoformat(),
         "channels": rows,
-        "unlocked": bool(rows) and all(r["done"] for r in rows),
+        "unlocked": all(r["done"] for r in rows),
     }
     c.update(at=time.time(), day=today, status=status)
     return status

@@ -25,20 +25,20 @@ Scheduler job (at logon + every 5 min) / a Startup-folder shortcut at
 - **Play (Videos tab)**: click a card — plays in an embedded player (youtube-nocookie, `rel=0` so related videos stay on-channel). Watched videos are dimmed (stored in the browser's localStorage).
 - **Music tab**: audio only — clicking a track plays it through an invisible player; a bottom bar gives play/pause/next/prev/stop and tracks auto-advance down the list. Music keeps playing while you browse the Videos tab (and pauses if you start a video). The music section is not limited to the 1-month window.
 
-## Daily upload gate
+## Daily recording gate
 
-The **Videos** feed stays locked until each of your own channels has a public
-upload (a video or a Short) published **today**, in your PC's local time. Music
-stays playable. It checks YouTube itself, so marking it "done" isn't possible.
+The **Videos** feed stays locked until today's recording is saved: an audio or
+video file (1 MB or more) created or saved today, local time, in
+`~/Videos/Medicare Channel/raw`. Music stays playable. The lock screen re-checks
+every 20 seconds, so the feed opens on its own once the file lands, and stays
+open until midnight.
 
-- **Set up**: on the lock screen, add your channels (`@handle` or URL). They're
-  saved in `gate.json` (see `gate.example.json`). There's no remove button on
-  purpose; edit `gate.json` to change the list.
-- **Unlock**: post today's upload, then click **Check again**. A new upload can
-  take a few minutes to appear on YouTube. Once unlocked, it stays open until
-  midnight.
+- **Change the folder or add another** (say, a second channel's recordings):
+  edit `recordings` in `gate.json` (see `gate.example.json`). Every listed
+  folder must have a recording today.
+- **Optional YouTube check**: add channels on the lock screen (or `channels` in
+  `gate.json`) to also require a public upload dated today on each one.
 - **Emergency off switch**: set `"enabled": false` in `gate.json`.
-- Private, unlisted and scheduled-but-not-yet-live uploads don't count.
 
 ## How it works
 

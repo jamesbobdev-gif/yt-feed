@@ -267,14 +267,14 @@
   <div class="box">
     <div style="font-size:34px">🔒</div>
     <h2>Feed locked</h2>
-    <p class="lead">Post today's upload on each of your channels to unlock it. Music still works.</p>
+    <p class="lead">Save today's recording to unlock it. Music still works.</p>
     <div id="gateRows"></div>
     <div class="actions">
       <button id="gateCheck">Check again</button>
       <span id="gateMsg"></span>
     </div>
     <form id="gateAdd">
-      <input id="gateInput" placeholder="Add one of YOUR channels: @handle or URL" autocomplete="off">
+      <input id="gateInput" placeholder="Optional: also require a YouTube upload (@handle)" autocomplete="off">
       <button type="submit">Add</button>
     </form>
   </div>
@@ -373,7 +373,7 @@ function renderGate() {
   rows.innerHTML = "";
   if (!gate || !gate.channels || !gate.channels.length) {
     rows.innerHTML = `<p class="gate-row"><span class="mark">＋</span>
-      <span>Add your channels below. The feed opens once each one has an upload dated today.</span></p>`;
+      <span>Nothing to check yet. Add a recordings folder in gate.json.</span></p>`;
   }
   for (const c of (gate?.channels || [])) {
     const r = document.createElement("div");
@@ -381,9 +381,10 @@ function renderGate() {
     r.innerHTML = `<span class="mark">${c.done ? "✓" : "✕"}</span>
       <div><div class="name"></div><div class="detail"></div></div>`;
     r.querySelector(".name").textContent = c.title;
-    r.querySelector(".detail").textContent = c.done
-      ? "Posted today: " + (c.video?.title || "")
-      : (c.error ? "Couldn't check: " + c.error : "Nothing posted today yet");
+    r.querySelector(".detail").textContent = c.error ? "Couldn't check: " + c.error
+      : c.detail ? c.detail
+      : c.done ? "Posted today: " + (c.video?.title || "")
+      : "Nothing posted today yet";
     rows.appendChild(r);
   }
 }
@@ -650,7 +651,7 @@ $("#gateCheck").onclick = async () => {
   const wasLocked = locked();
   await loadGate(true);
   $("#gateCheck").disabled = false;
-  $("#gateMsg").textContent = locked() ? "Still locked. YouTube can take a few minutes to show a new upload." : "";
+  $("#gateMsg").textContent = locked() ? "Still locked." : "";
   if (wasLocked && !locked()) refresh(); else render();
 };
 $("#gateAdd").onsubmit = async (e) => {
@@ -683,6 +684,13 @@ async function refreshIfStale(minAge) {
   refresh();
 }
 setInterval(() => refreshIfStale(29 * 60 * 1000), 30 * 60 * 1000);
+// While locked, re-check every 20 s so dropping in the recording opens the
+// feed without a reload (the folder check is local; YouTube checks stay cached).
+setInterval(async () => {
+  if (!locked() || document.hidden) return;
+  await loadGate(false);
+  if (!locked()) refresh();
+}, 20 * 1000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshIfStale(2 * 60 * 1000);
 });
