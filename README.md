@@ -36,3 +36,7 @@ Your channel list lives in `channels.json` next to the server.
 
 If YouTube changes its page markup again, the place to fix is
 `parse_lockup()` / `find_video_renderers()` in `server.py`.
+
+## License
+
+[MIT](LICENSE).
