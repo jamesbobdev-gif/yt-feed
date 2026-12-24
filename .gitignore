@@ -1,8 +1,12 @@
 # Personal / machine-specific — copy the .example.* templates and edit them.
 channels.json
 playlists.json
+gate.json
 Start My Feed.vbs
 watchdog.vbs
+
+# Local backups (never publish)
+backup-*/
 
 # Runtime log (regenerated on every run)
 server.log

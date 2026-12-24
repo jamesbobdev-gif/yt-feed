@@ -1,0 +1,7 @@
+{
+  "enabled": true,
+  "channels": [],
+  "recordings": [
+    { "title": "Today's recording", "folder": "~/Videos/My Channel/raw" }
+  ]
+}
