@@ -40,6 +40,33 @@ open until midnight.
   `gate.json`) to also require a public upload dated today on each one.
 - **Emergency off switch**: set `"enabled": false` in `gate.json`.
 
+## Practice lock (optional)
+
+Learning a script? The Videos feed can also stay locked until you've said one
+paragraph of it out loud, 10 times by default. It's **off** until you press
+**Practice** at the top, paste your paragraphs and switch it on.
+
+- **One paragraph a day**, in order. It moves on only after a finished day.
+- **Say it** in Chrome or Edge: press Start speaking, say it, press Done. A round
+  counts when at least 80% of the words came through in the right order, and the
+  ones you missed are marked. Words disappear as the count goes up, so the last
+  rounds are from memory.
+- **Or type it** when you can't speak. One typed round counts as 2. Pasting is off.
+- **The daily Short**: you can also require today's Short, with a link to where
+  you record it. The app can't see that page, so you mark it done yourself.
+- **Can't practice today?** Give a reason, wait 10 minutes, and practice is off
+  for the day. The paragraph returns tomorrow and the skip is shown for 30 days.
+- Practice also works during the nightly curfew, so it can be done before videos
+  open. Until today's is done, the lock can't be made easier from the page.
+
+Paragraphs live in `practice.txt` and the count in `practice-log.json`, next to
+the server and git-ignored. Speech is turned into text by the browser, which
+sends the audio to Google (Chrome) or Microsoft (Edge). More settings are under
+`practice` in `gate.json`: `match` (share of words needed) and `typed_worth`.
+`"enabled": false` at the top of `gate.json` still switches every lock off.
+
+Tests: `python -m unittest`.
+
 ## How it works
 
 YouTube shut down its public RSS feeds in 2026, so `server.py` fetches each

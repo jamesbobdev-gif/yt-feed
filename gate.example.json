@@ -3,5 +3,7 @@
   "channels": [],
   "recordings": [
     { "title": "Today's recording", "folder": "~/Videos/My Channel/raw" }
-  ]
+  ],
+  "practice": { "enabled": false, "rounds": 10, "match": 0.8, "typed_worth": 2 },
+  "shorts": { "enabled": false, "url": "" }
 }

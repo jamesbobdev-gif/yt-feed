@@ -2,6 +2,9 @@
 channels.json
 playlists.json
 gate.json
+practice.txt
+practice-log.json
+*.tmp
 Start My Feed.vbs
 watchdog.vbs
 

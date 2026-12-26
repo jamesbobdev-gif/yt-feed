@@ -211,6 +211,61 @@
   }
   #gateAdd input:focus { border-color: var(--pink); box-shadow: 0 0 0 3px var(--pink-soft); }
 
+  /* Practice: say today's paragraph out loud to open the feed */
+  #practice[hidden] + #gate { padding-top: 64px; }
+  #practice { padding-bottom: 0; }
+  #practice + #gate { padding-top: 40px; }
+  #prText { margin-top: 20px; font-size: 21px; line-height: 1.65; text-wrap: pretty; }
+  #prText .cue { color: var(--faint); font-size: 15px; font-style: italic; }
+  #prText .gap { color: transparent; border-bottom: 1.5px solid var(--border-strong); }
+  #prText .missed { color: var(--pink-2); }
+  #prText .gap.missed { color: transparent; border-bottom-color: var(--pink-2); }
+  #prBar { display: flex; gap: 4px; margin-top: 18px; }
+  #prBar i { flex: 1; height: 6px; border-radius: 3px; background: var(--border-strong); }
+  #prBar i.on { background: var(--green); }
+  #prHeard { margin-top: 16px; color: var(--muted); font-size: 14px; min-height: 1.5em; overflow-wrap: anywhere; }
+  #prMsg { margin-top: 12px; font-weight: 600; min-height: 1.5em; }
+  #prMsg.good { color: var(--green); }
+  #prMsg.bad { color: var(--pink-2); }
+  #practice .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+  #practice button:disabled, #settings button:disabled { opacity: .5; cursor: wait; }
+  #prType {
+    width: 100%; min-height: 150px; margin-top: 16px; padding: 12px 14px; resize: vertical;
+    border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text); font: inherit; outline: none;
+  }
+  #prType:focus { border-color: var(--pink); box-shadow: 0 0 0 3px var(--pink-soft); }
+  #practice details { margin-top: 24px; color: var(--muted); font-size: 13px; }
+  #practice summary { cursor: pointer; width: fit-content; }
+  #practice summary:hover { color: var(--text); }
+  #prSkipForm { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  #prSkipForm input {
+    flex: 1; min-width: 200px; padding: 9px 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    outline: none; font-size: 14px;
+  }
+  .gate-row .detail a { color: var(--green); }
+  .gate-row .detail button { display: block; margin-top: 8px; padding: 6px 14px; font-size: 13px; }
+
+  #settings {
+    margin: auto; width: min(620px, 94vw); max-height: 92vh; overflow-y: auto; padding: 24px;
+    color: var(--text); background: var(--surface); font: inherit;
+    border: 1px solid var(--border-strong); border-radius: 16px;
+  }
+  #settings::backdrop { background: rgba(0,0,0,.7); }
+  #settings h2 { font-size: 20px; margin-bottom: 14px; }
+  #settings label { display: block; margin-top: 14px; }
+  #settings .hint { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  #settings textarea, #settings input[type=url], #settings input[type=number] {
+    width: 100%; margin-top: 6px; padding: 10px 14px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--bg); color: var(--text);
+    font: inherit; font-size: 14px;
+  }
+  #settings input[type=number] { width: 90px; }
+  #settings textarea { min-height: 220px; resize: vertical; }
+  #settings .actions { display: flex; gap: 12px; margin-top: 20px; align-items: center; flex-wrap: wrap; }
+  #setMsg { color: var(--pink-2); font-size: 13px; }
+
   /* Floating music player bar */
   #musicBar {
     display: none; position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 50;
@@ -302,6 +357,7 @@
     <input id="addInput" placeholder="Add a channel: @handle or any YouTube URL" autocomplete="off">
     <button id="addBtn" type="submit">Add</button>
   </form>
+  <button id="setOpen" type="button" class="btn-quiet">Practice</button>
   <span id="status"></span>
 </header>
 
@@ -311,6 +367,29 @@
 <div id="curfew" class="notice" hidden>
   <h2>Videos are closed for the night</h2>
   <p id="curfewMsg" class="lead"></p>
+</div>
+<div id="practice" class="notice" hidden>
+  <p class="eyebrow" id="prWhere"></p>
+  <h2 id="prTitle"></h2>
+  <p class="lead" id="prLead"></p>
+  <div id="prBar" aria-hidden="true"></div>
+  <p id="prText"></p>
+  <textarea id="prType" hidden aria-label="Type the paragraph" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+  <p id="prHeard"></p>
+  <p id="prMsg" role="status"></p>
+  <div class="actions">
+    <button id="prGo" class="btn-pink">Start speaking</button>
+    <button id="prPeek" class="btn-quiet">Hold to peek</button>
+    <button id="prMode" class="btn-quiet">Type it instead</button>
+  </div>
+  <details id="prSkip">
+    <summary>Can't practice today?</summary>
+    <p class="lead" id="prSkipLead"></p>
+    <form id="prSkipForm">
+      <input id="prReason" placeholder="Why not today?" autocomplete="off" maxlength="200">
+      <button type="submit" class="btn-quiet">Start the 10-minute wait</button>
+    </form>
+  </details>
 </div>
 <div id="gate" class="notice" hidden>
   <p class="eyebrow" id="gateDate"></p>
@@ -334,6 +413,27 @@
   <p class="lead">Paste a channel handle (like <b>@veritasium</b>) or any YouTube URL in the box above.</p>
 </div>
 
+
+<dialog id="settings" aria-labelledby="setTitle">
+  <form id="setForm">
+    <h2 id="setTitle">Practice before videos</h2>
+    <label><input id="setOn" type="checkbox"> Lock videos until I've said a paragraph out loud</label>
+    <label>Times to say it<br><input id="setRounds" type="number" min="1" max="50" required></label>
+    <label>Paragraphs to learn
+      <textarea id="setText" placeholder="# Intro&#10;Hey, what's going on? …&#10;&#10;# Second part&#10;…"></textarea></label>
+    <p class="hint">Leave a blank line between paragraphs. A line starting with # names the next one. You get one paragraph a day, in order. Words in (brackets) are cues you don't have to say. The text stays on this computer.</p>
+    <label><input id="setShort" type="checkbox"> Also ask for today's Short</label>
+    <label>Link to where you record it
+      <input id="setUrl" type="url" placeholder="https://"></label>
+    <p class="hint">The feed can't see that page, so you mark the Short as recorded yourself.</p>
+    <p class="hint">Chrome and Edge turn your speech into text on Google's or Microsoft's servers.</p>
+    <div class="actions">
+      <button id="setSave" type="submit" class="btn-pink">Save</button>
+      <button id="setClose" type="button" class="btn-quiet">Cancel</button>
+      <span id="setMsg" role="alert"></span>
+    </div>
+  </form>
+</dialog>
 
 <div id="musicBar">
   <button id="mbPrev" title="Previous">⏮</button>
@@ -430,6 +530,22 @@ async function loadGate(force) {
 }
 const locked = () => !gate || !gate.unlocked;
 
+async function post(url, body = {}) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch { throw new Error("My Feed isn't running. Start it again, then retry."); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "That didn't work. Try again.");
+  return data;
+}
+async function gateChanged() {
+  await loadGate();
+  if (locked()) render(); else refresh();
+}
+
 const IDLE_GATE_MSG = "Rechecks every 20 seconds.";
 function renderGate() {
   const rows = $("#gateRows");
@@ -461,6 +577,21 @@ function renderGate() {
       code.textContent = m[2].replace(/\//g, "\\");
       detail.appendChild(code);
     } else detail.textContent = text;
+    if (c.kind === "shorts" && !c.done) {
+      if (/^https?:\/\//.test(c.url || "")) {
+        const a = document.createElement("a");
+        a.href = c.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the recorder";
+        detail.append(" ", a);
+      }
+      const b = document.createElement("button");
+      b.className = "btn-quiet"; b.textContent = "I recorded today's Short";
+      b.onclick = async () => {
+        b.disabled = true;
+        await post("/api/practice/short").catch(e => { $("#gateMsg").textContent = e.message; });
+        await gateChanged();
+      };
+      detail.appendChild(b);
+    }
     rows.appendChild(r);
   }
 }
@@ -493,6 +624,11 @@ function render() {
   $("#grid").style.display = (section === "videos" && !videosClosed && !gated) ? "" : "none";
   $("#gate").hidden = !gated;
   if (gated) renderGate();
+  // Practice also shows during the curfew, so it can be done before videos open.
+  const practising = section === "videos" && !!gate?.practice?.paragraph && !gate.practice.done;
+  if (!practising) stopListening();
+  $("#practice").hidden = !practising;
+  if (practising) renderPractice();
   $("#musicList").hidden = section !== "music";
   if (videosClosed) {
     $("#chips").style.display = "none";
@@ -581,6 +717,213 @@ function renderMusic() {
     list.appendChild(row);
   });
 }
+
+/* ---------- practice: say today's paragraph out loud ---------- */
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let prTyping = !Speech;    // typing is the way in when there's no microphone
+let prPeek = false;
+let prMissed = new Set();  // words missed in the last try, by position
+let prBusy = false;
+let ear = null;            // the round being listened to: {rec, final, interim, ended, fatal}
+
+function renderPractice() {
+  const p = gate.practice, para = p.paragraph;
+  $("#prWhere").textContent = `Paragraph ${para.number} of ${para.of}`;
+  $("#prTitle").textContent = para.title;
+  const left = Math.max(0, p.rounds - p.count);
+  $("#prLead").textContent = `Say it ${left} more ${left === 1 ? "time" : "times"} to finish today's practice.`
+    + (prTyping ? ` Typing it once counts as ${p.typed_worth}.` : "");
+  $("#prBar").replaceChildren(...Array.from({ length: p.rounds }, (_, i) => {
+    const dot = document.createElement("i");
+    if (i < p.count) dot.className = "on";
+    return dot;
+  }));
+  const level = prPeek && !ear ? 0 : p.level;
+  let said = 0;
+  $("#prText").replaceChildren(...para.tokens.flatMap((tok, i) => {
+    const s = document.createElement("span");
+    s.textContent = tok.t;
+    if (tok.cue) s.className = "cue";
+    else {
+      const n = said++;
+      const hide = level === 3 ? n > 0 : level === 1 ? n % 3 === 2 : false;
+      if (hide) { s.className = "gap"; s.setAttribute("aria-label", "hidden word"); }
+      else if (level === 2) s.textContent = tok.t.replace(/([\p{L}\p{N}])[\p{L}\p{N}'\u2019]*/gu, "$1");
+      if (prMissed.has(i)) s.classList.add("missed");
+    }
+    return [s, " "];
+  }));
+  $("#prGo").textContent = prTyping ? "Check it" : ear ? "Done" : "Start speaking";
+  $("#prGo").disabled = prBusy;
+  $("#prPeek").hidden = p.level === 0;
+  $("#prPeek").disabled = !!ear;  // no peeking while you say it
+  $("#prType").hidden = !prTyping;
+  $("#prMode").hidden = !Speech;
+  $("#prMode").disabled = prBusy || !!ear;
+  $("#prMode").textContent = prTyping ? "Say it instead" : "Type it instead";
+  const waiting = p.skip_wait !== null;
+  $("#prSkipLead").textContent =
+    (waiting ? (p.skip_wait > 0 ? `You can open your videos in ${Math.ceil(p.skip_wait / 60)} min. Practicing still works.`
+                                : "The wait is over. This paragraph comes back tomorrow.")
+             : "Say why, wait 10 minutes, and practice is off for today. This paragraph comes back tomorrow.")
+    + (p.skips ? ` Skipped ${p.skips} ${p.skips === 1 ? "day" : "days"} in the last 30.` : "");
+  $("#prReason").hidden = waiting;
+  const skipBtn = $("#prSkipForm button");
+  skipBtn.hidden = waiting && p.skip_wait > 0;
+  skipBtn.textContent = waiting ? "Skip practice today" : "Start the 10-minute wait";
+}
+
+function prSay(text, kind = "") { $("#prMsg").textContent = text; $("#prMsg").className = kind; }
+
+function stopListening() {
+  if (!ear) return;
+  const e = ear; ear = null;
+  e.fatal = true;
+  try { e.rec.abort(); } catch {}
+}
+
+const MIC_ERRORS = {
+  "not-allowed": "The microphone is blocked for this page. Allow it from the icon in the address bar, or type it instead.",
+  "service-not-allowed": "This browser won't turn speech into text. Use Chrome or Edge, or type it instead.",
+  "audio-capture": "No microphone found. Plug one in, or type it instead.",
+  "network": "Speech needs the internet, and it couldn't connect. Try again, or type it instead.",
+  "language-not-supported": "This browser can't listen in English. Use Chrome or Edge, or type it instead.",
+};
+
+async function startSpeaking() {
+  try { if (player?.getPlayerState?.() === 1) player.pauseVideo(); } catch {}  // the mic would hear it
+  await post("/api/practice/start", { mode: "voice" });
+  const rec = new Speech(), e = { rec, final: "", interim: "", fatal: false, onEnd: null };
+  rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true;
+  rec.onresult = ev => {
+    e.interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const words = ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) e.final += " " + words; else e.interim += " " + words;
+    }
+    if (ear === e) $("#prHeard").textContent = (e.final + e.interim).trim();
+  };
+  rec.onerror = ev => {
+    if (!MIC_ERRORS[ev.error] || ear !== e) return;  // a silence just restarts below
+    e.fatal = true; ear = null;
+    prSay(MIC_ERRORS[ev.error], "bad");
+    renderPractice();
+  };
+  rec.onend = () => {
+    if (e.onEnd) return e.onEnd();
+    if (e.fatal || ear !== e) return;
+    e.final += e.interim; e.interim = "";  // Chrome stops by itself after a pause: keep going
+    setTimeout(() => { if (ear === e && !e.onEnd) try { rec.start(); } catch {} }, 150);
+  };
+  rec.start();
+  ear = e;
+  prMissed = new Set();
+  $("#prHeard").textContent = "";
+  prSay("Listening. Press Done when you finish.");
+}
+
+async function stopSpeaking() {
+  const e = ear;
+  await new Promise(done => {  // the last words arrive just after stop()
+    e.onEnd = done;
+    setTimeout(done, 2500);
+    try { e.rec.stop(); } catch { done(); }
+  });
+  e.fatal = true;
+  if (ear === e) ear = null;
+  return (e.final + e.interim).trim();
+}
+
+async function sendRound(transcript) {
+  const r = await post("/api/practice/round", { transcript });
+  const pct = Math.round(r.score * 100), p = r.practice;
+  gate.practice = p;
+  const line = gate.channels.find(c => c.kind === "practice");
+  if (line) { line.detail = r.detail; renderGate(); }
+  prMissed = new Set(r.missed);
+  if (p.done) { prMissed = new Set(); $("#prHeard").textContent = ""; prSay(""); await gateChanged(); return true; }
+  if (r.passed) prSay(`Counted, ${pct}% right. ${p.count} of ${p.rounds}.`, "good");
+  else prSay(`${pct}% right, and it takes ${Math.round(p.match * 100)}%. The words you missed are marked. Try again.`, "bad");
+  return r.passed;
+}
+
+$("#prGo").onclick = async () => {
+  if (prBusy) return;
+  prBusy = true; prPeek = false; renderPractice();
+  try {
+    if (prTyping) {
+      const box = $("#prType");
+      if (!box.value.trim()) { prSay("Type the paragraph first."); box.focus(); }
+      else if (await sendRound(box.value)) await newTypedRound();
+    } else if (ear) {
+      prSay("Checking…");
+      const words = await stopSpeaking();
+      if (words) await sendRound(words);
+      else prSay("I didn't hear anything. Check the microphone, or type it instead.", "bad");
+    } else await startSpeaking();
+  } catch (e) { stopListening(); prSay(e.message, "bad"); if (prTyping) newTypedRound(true).catch(() => {}); }
+  prBusy = false;
+  if (gate?.practice?.paragraph && !gate.practice.done) renderPractice();
+};
+
+// The clock for a typed round starts when the empty box appears.
+async function newTypedRound(keep) {
+  if (!gate?.practice || gate.practice.done) return;
+  if (!keep) $("#prType").value = "";
+  await post("/api/practice/start", { mode: "typed" });
+}
+$("#prMode").onclick = async () => {
+  if (prBusy || ear) return;
+  prTyping = !prTyping; prMissed = new Set(); prSay(""); $("#prHeard").textContent = "";
+  renderPractice();
+  if (prTyping) { $("#prType").focus(); newTypedRound().catch(e => prSay(e.message, "bad")); }
+};
+for (const ev of ["paste", "drop"]) $("#prType").addEventListener(ev, e => {
+  e.preventDefault(); prSay("Type it out. Pasting doesn't count.", "bad");
+});
+
+const peek = on => { if (prPeek !== on) { prPeek = on; if (!$("#practice").hidden) renderPractice(); } };
+$("#prPeek").addEventListener("pointerdown", () => peek(true));
+for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => peek(false));
+$("#prPeek").addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") peek(true); });
+$("#prPeek").addEventListener("keyup", () => peek(false));
+$("#prPeek").addEventListener("blur", () => peek(false));
+
+$("#prSkipForm").onsubmit = async (ev) => {
+  ev.preventDefault();
+  try {
+    gate.practice = await post("/api/practice/skip", { reason: $("#prReason").value });
+    prSay("");
+    if (gate.practice.done) await gateChanged(); else renderPractice();
+  } catch (e) { prSay(e.message, "bad"); }
+};
+
+/* ---------- practice settings ---------- */
+$("#setOpen").onclick = async () => {
+  try {
+    const s = await (await fetch("/api/practice/settings")).json();
+    $("#setOn").checked = s.enabled; $("#setRounds").value = s.rounds; $("#setText").value = s.text;
+    $("#setShort").checked = s.shorts_enabled; $("#setUrl").value = s.shorts_url;
+    $("#setMsg").textContent = "";
+    $("#settings").showModal();
+  } catch { $("#status").textContent = "Couldn't open the settings."; }
+};
+$("#setClose").onclick = () => $("#settings").close();
+$("#setForm").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("#setSave").disabled = true;
+  try {
+    await post("/api/practice/settings", {
+      enabled: $("#setOn").checked, rounds: $("#setRounds").value, text: $("#setText").value,
+      shorts_enabled: $("#setShort").checked, shorts_url: $("#setUrl").value,
+    });
+    $("#settings").close();
+    stopListening(); prMissed = new Set();
+    await gateChanged();
+    if (prTyping) newTypedRound().catch(() => {});
+  } catch (e) { $("#setMsg").textContent = e.message; }
+  $("#setSave").disabled = false;
+};
 
 /* ---------- music player (hidden YouTube iframe, audio only) ---------- */
 let ytApiPromise = null, player = null, queue = [], qi = -1, nowPlayingId = null;
@@ -782,7 +1125,11 @@ $("#gateAdd").onsubmit = async (e) => {
   if (!locked()) refresh(); else render();
 };
 
-(async () => { await Promise.all([loadChannels(), loadGate()]); refresh(); })();
+(async () => {
+  await Promise.all([loadChannels(), loadGate()]);
+  if (prTyping) newTypedRound().catch(() => {});
+  refresh();
+})();
 
 /* ---------- nightly curfew: feed is closed 10pm–10am ---------- */
 const CURFEW_OPEN = 10;   // reopens at 10:00
@@ -829,6 +1176,7 @@ setInterval(async () => {
   if (!locked() || document.hidden) return;
   await loadGate(false);
   if (!locked()) refresh();
+  else if (!$("#practice").hidden && gate.practice?.paragraph) renderPractice();  // the skip countdown
 }, 20 * 1000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { checkCurfew(); refreshIfStale(2 * 60 * 1000); }

@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+from practice import Practice, PracticeError
+
 PORT = 3007
 YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -384,6 +386,7 @@ def resolve_channel(user_input: str) -> dict:
 
 _gate_cache = {"at": 0.0, "day": None, "status": None}
 _gate_lock = threading.Lock()  # one YouTube check at a time
+_settings_lock = threading.Lock()  # one practice change at a time
 _publish_cache = {}  # video id -> aware datetime or date (publish dates never change)
 
 
@@ -397,6 +400,9 @@ def load_gate():
     g.setdefault("channels", [])
     g.setdefault("recordings", DEFAULT_RECORDINGS)
     return g
+
+
+practice = Practice(ROOT)  # daily "say it out loud" lock, off until switched on
 
 
 def save_gate(gate):
@@ -565,13 +571,16 @@ def _gate_status(force=False) -> dict:
     gate = load_gate()
     today = local_today()
     if not gate["enabled"]:
-        return {"enabled": False, "unlocked": True, "date": today.isoformat(), "channels": []}
+        return {"enabled": False, "unlocked": True, "date": today.isoformat(), "channels": [],
+                "practice": None}
     # Local folder checks are cheap: run them on every call, never cached.
     rec_rows = [check_recording_today(r, today) for r in gate["recordings"]]
     yt = _channels_status(gate, today, force)
-    rows = rec_rows + yt["channels"]
+    said = [practice.row(gate, today), practice.shorts_row(gate, today)]
+    rows = [r for r in said if r] + rec_rows + yt["channels"]
     return {
         "enabled": True,
+        "practice": practice.status(gate, today),
         "date": today.isoformat(),
         "channels": rows,
         "unlocked": bool(rows) and all(r["done"] for r in rows),
@@ -668,6 +677,8 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/gate":
             force = parse_qs(parsed.query).get("force", ["0"])[0] == "1"
             return self.send_json(gate_status(force))
+        if parsed.path == "/api/practice/settings":
+            return self.send_json(practice.settings(load_gate()))
         if parsed.path == "/api/playlists":
             return self.send_json(load_playlists())
         if parsed.path == "/api/playlist":
@@ -696,6 +707,9 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(raw)
         except Exception as e:
             return self.send_json({"error": str(e)}, 400)
+
+        if path.startswith("/api/practice/"):
+            return self.practice_post(path.removeprefix("/api/practice/"), data)
 
         if path == "/api/gate/channels":
             try:
@@ -747,6 +761,29 @@ class Handler(SimpleHTTPRequestHandler):
             channels.append(ch)
         save_channels(channels)
         return self.send_json(ch)
+
+    def practice_post(self, action, data):
+        if not isinstance(data, dict):
+            return self.send_json({"error": "bad request"}, 400)
+        today = local_today()
+        try:
+            with _settings_lock:  # not _gate_lock: that one waits on YouTube
+                gate = load_gate()
+                if action == "start":
+                    return self.send_json(practice.start(gate, today, data.get("mode")))
+                if action == "round":
+                    return self.send_json(practice.finish(gate, today, data.get("transcript", "")))
+                if action == "skip":
+                    return self.send_json(practice.skip(gate, today, data.get("reason", "")))
+                if action == "short":
+                    practice.mark_short(gate, today)
+                    return self.send_json({"ok": True})
+                if action == "settings":
+                    save_gate(practice.update(gate, today, data))
+                    return self.send_json({"ok": True})
+        except PracticeError as e:
+            return self.send_json({"error": str(e)}, e.status)
+        return self.send_json({"error": "not found"}, 404)
 
     def do_DELETE(self):
         if not self.trusted(write=True):
