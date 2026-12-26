@@ -56,6 +56,10 @@ paragraph of it out loud, 10 times by default. It's **off** until you press
   another page, one per line as `name | link | code`. Every one has to be done.
   With `code`, you type the six digits that page shows once a take is saved
   (see below). Without it you tick the recording off yourself.
+- **Without typing the code**: give the app a link to a list it can read, such as
+  a Google Sheet open to anyone with the link. When a recorder adds the day's
+  code there as `c123456`, that recording ticks itself off within a minute. The
+  list holds only numbers, and typing the code still works if it can't be read.
 - **Can't practice today?** Give a reason, wait 10 minutes, and practice is off
   for the day. The paragraph returns tomorrow and the skip is shown for 30 days.
 - Practice also works during the nightly curfew, so it can be done before videos

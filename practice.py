@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import time
+import urllib.request
 from datetime import timedelta
 
 DEFAULTS = {"enabled": False, "rounds": 10, "match": 0.8, "typed_worth": 2}
@@ -20,6 +21,7 @@ MIN_WORDS = 8          # a paragraph shorter than this isn't worth a lock
 SKIP_WAIT = 600        # seconds between asking to skip and the feed opening
 SKIP_REASON_MIN = 10   # characters
 KEEP_DAYS = 60
+SIGNAL_TTL = 15        # seconds between looks at the signal list
 # Nobody really speaks faster than 6 words a second or types faster than 3.
 FASTEST = {"voice": 6.0, "typed": 3.0}
 
@@ -177,6 +179,51 @@ def day_code(url, day):
     return f"{h % 1_000_000:06d}"
 
 
+def signal_address(link):
+    """Where to fetch a signal list. A Google Sheets link becomes its CSV export."""
+    m = re.match(r"https://docs\.google\.com/spreadsheets/d/([\w-]+)", link)
+    return f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=csv" if m else link
+
+
+def fetch_text(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "my-feed"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        if "html" in r.headers.get("Content-Type", ""):  # a sign-in page, not the list
+            raise ValueError("it isn't open to anyone with the link")
+        return r.read(1_000_000).decode("utf-8", "replace")
+
+
+class Signal:
+    """A list elsewhere on the web that holds the day codes of finished recordings
+    (each written as c123456), so nobody has to type them. Read in the background:
+    a slow or missing connection never holds up the feed."""
+
+    def __init__(self, fetch=fetch_text, clock=time.time):
+        self.fetch, self.clock = fetch, clock
+        self.link, self.at, self.codes, self.problem, self.job = None, 0.0, set(), None, None
+
+    def _read(self, link):
+        try:
+            found, problem = set(re.findall(r"\bc(\d{6})\b", self.fetch(signal_address(link)))), None
+        except Exception as e:  # offline, refused, not shared: the typed code still works
+            found, problem = None, str(e) or type(e).__name__
+        if link == self.link:
+            self.codes = self.codes if found is None else found
+            self.problem = problem
+
+    def check(self, link, wait=2.5):
+        """The codes in the list, at most SIGNAL_TTL seconds old when the web allows."""
+        if link != self.link:
+            self.link, self.at, self.codes, self.problem, self.job = link, 0.0, set(), None, None
+        if not (self.job and self.job.is_alive()) and self.clock() - self.at >= SIGNAL_TTL:
+            self.at = self.clock()
+            self.job = threading.Thread(target=self._read, args=(link,), daemon=True)
+            self.job.start()
+        if self.job:
+            self.job.join(wait)
+        return self.codes
+
+
 def parse_recordings(text):
     """One per line: name | link | code. The link and the word "code" are optional."""
     out = []
@@ -209,7 +256,8 @@ class PracticeError(Exception):
 # ---------------------------------------------------------------- the daily count
 
 class Practice:
-    def __init__(self, folder, clock=time.time):
+    def __init__(self, folder, clock=time.time, signal=None):
+        self.signal = signal or Signal()
         self.text_file = os.path.join(folder, "practice.txt")
         self.log_file = os.path.join(folder, "practice-log.json")
         self.clock = clock
@@ -323,7 +371,7 @@ class Practice:
         with self.lock:
             log = self._log()
             day = self._today(log, today)
-        rows = []
+        rows, link = [], gate.get("signal")
         for item in self.daily(gate):
             saved = (day.get("recorded") or {}).get(item["title"]) or {}
             code = bool(item.get("code"))
@@ -332,12 +380,17 @@ class Practice:
                 detail = "Skipped today: " + saved["skipped"]
             elif saved.get("done"):
                 detail = "Recorded today" if saved.get("code") else "You said it's recorded"
+            elif code and link:
+                detail = "This ticks itself off about a minute after you send it."
+                if self.signal.problem and self.signal.link == link:
+                    detail = f"Couldn't look for your recording ({self.signal.problem}). Type the code instead."
             else:
                 detail = "Record it, then type the code from the recorder." if code \
                     else "Record it, then mark it here."
             rows.append({"id": "daily:" + item["title"], "kind": "daily", "title": item["title"],
                          "done": bool(saved.get("done")), "video": None, "error": None,
                          "url": item.get("url", ""), "code": code, "skip_wait": wait,
+                         "auto": bool(code and link and not self.signal.problem),
                          "detail": detail})
         return rows
 
@@ -424,6 +477,18 @@ class Practice:
             saved["done"] = True
             self._save(log, today)
 
+    def look_for_recordings(self, gate, today, wait=2.5):
+        """Tick off every recording whose code for today is in the signal list."""
+        link = gate.get("signal")
+        waiting = [r for r in self.recording_rows(gate, today) if r["code"] and not r["done"]] if link else []
+        if not waiting:
+            return
+        codes = self.signal.check(link, wait)
+        for r in waiting:
+            code = day_code(r["url"], today.isoformat())
+            if code in codes:
+                self.mark_recorded(gate, today, r["title"], code)
+
     def skip_recording(self, gate, today, title, reason):
         """Same way out as skip(), for one recording."""
         with self.lock:
@@ -451,6 +516,7 @@ class Practice:
         lines = (" | ".join(x for x in (i["title"], i.get("url"), "code" if i.get("code") else "") if x)
                  for i in self.daily(gate))
         return {"enabled": cfg["enabled"], "rounds": cfg["rounds"], "text": self.text(),
+                "signal": gate.get("signal") or "",
                 "recordings": "\n".join(lines), "folders": bool(gate.get("recordings")),
                 "has_folders": bool(gate.get("recordings") or gate.get("recordings_off"))}
 
@@ -469,6 +535,9 @@ class Practice:
         if len(text) > MAX_TEXT:
             raise PracticeError("That's too much text")
         daily = parse_recordings(str(new.get("recordings", "")))
+        signal = str(new.get("signal", gate.get("signal") or "")).strip()
+        if signal and not re.match(r"https://[^\s]+$", signal):
+            raise PracticeError("The link that ticks recordings off has to start with https://")
         paras = parse_paragraphs(text)
         if enabled and not paras:
             raise PracticeError("Paste at least one paragraph first")
@@ -496,6 +565,7 @@ class Practice:
             self._write(self.text_file, text)
         gate["practice"] = {**(gate.get("practice") or {}), "enabled": enabled, "rounds": rounds}
         gate["daily_recordings"] = daily
+        gate["signal"] = signal
         gate.pop("shorts", None)
         if folders and not gate.get("recordings"):
             gate["recordings"] = gate.pop("recordings_off", None) or []

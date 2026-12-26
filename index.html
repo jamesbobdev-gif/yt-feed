@@ -436,6 +436,9 @@
     <label>Recordings to finish every day
       <textarea id="setDaily" spellcheck="false" placeholder="Daily Short | https://link-to-your-recorder | code"></textarea></label>
     <p class="hint">One per line: name | link | code. Leave out the word code if your recorder doesn't show a daily code, and you'll tick that one off yourself.</p>
+    <label>Link that ticks them off by itself
+      <input id="setSignal" type="url" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
+    <p class="hint">Optional. A sheet that your recorders write each day's code to, open to anyone with the link. The codes keep working without it.</p>
     <label id="setFoldersRow"><input id="setFolders" type="checkbox"> Also ask for a recording saved in my folder on this PC</label>
     <p class="hint">Chrome and Edge turn your speech into text on Google's or Microsoft's servers.</p>
     <div class="actions">
@@ -623,8 +626,14 @@ function dailyControls(c, detail) {
   };
   const code = c.code ? box("Today's 6-digit code", "Code") : null;
   if (code) code.inputMode = "numeric";
-  const done = form(c.code ? "Enter code" : "I recorded it", code,
+  let done = form(c.code ? "Enter code" : "I recorded it", code,
     () => post("/api/practice/recorded", { title: c.title, code: code?.value || "" }));
+  if (c.auto) {  // it ticks itself off; the code is only the backup
+    const box = document.createElement("details"), s = document.createElement("summary");
+    s.textContent = "Recorded it, but it's still here?";
+    box.append(s, done);
+    done = box;
+  }
 
   const out = document.createElement("details"), sum = document.createElement("summary");
   sum.textContent = "Can't record this today?";
@@ -949,7 +958,7 @@ $("#setOpen").onclick = async () => {
   try {
     const s = await (await fetch("/api/practice/settings")).json();
     $("#setOn").checked = s.enabled; $("#setRounds").value = s.rounds; $("#setText").value = s.text;
-    $("#setDaily").value = s.recordings;
+    $("#setDaily").value = s.recordings; $("#setSignal").value = s.signal;
     $("#setFolders").checked = s.folders; $("#setFoldersRow").hidden = !s.has_folders;
     $("#setMsg").textContent = "";
     $("#settings").showModal();
@@ -962,7 +971,7 @@ $("#setForm").onsubmit = async (ev) => {
   try {
     await post("/api/practice/settings", {
       enabled: $("#setOn").checked, rounds: $("#setRounds").value, text: $("#setText").value,
-      recordings: $("#setDaily").value, folders: $("#setFolders").checked,
+      recordings: $("#setDaily").value, signal: $("#setSignal").value, folders: $("#setFolders").checked,
     });
     $("#settings").close();
     stopListening(); prMissed = new Set();
@@ -1219,14 +1228,19 @@ async function refreshIfStale(minAge) {
 setInterval(() => refreshIfStale(29 * 60 * 1000), 30 * 60 * 1000);
 // While locked, re-check every 20 s so dropping in the recording opens the
 // feed without a reload (the folder check is local; YouTube checks stay cached).
-setInterval(async () => {
+async function recheckLock() {
   if (!locked() || document.hidden) return;
+  const before = JSON.stringify(gate?.channels);
   await loadGate(false);
-  if (!locked()) refresh();
-  else if (!$("#practice").hidden && gate.practice?.paragraph) renderPractice();  // the skip countdown
-}, 20 * 1000);
+  if (!locked()) return refresh();
+  // One of several done: show it, unless something is being typed there.
+  const typing = [...document.querySelectorAll("#gateRows input")].some(i => i.value || i === document.activeElement);
+  if (!$("#gate").hidden && !typing && JSON.stringify(gate.channels) !== before) renderGate();
+  if (!$("#practice").hidden && gate.practice?.paragraph) renderPractice();  // the skip countdown
+}
+setInterval(recheckLock, 20 * 1000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { checkCurfew(); refreshIfStale(2 * 60 * 1000); }
+  if (!document.hidden) { checkCurfew(); recheckLock(); refreshIfStale(2 * 60 * 1000); }
 });
 </script>
 </body>

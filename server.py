@@ -573,6 +573,10 @@ def _gate_status(force=False) -> dict:
     if not gate["enabled"]:
         return {"enabled": False, "unlocked": True, "date": today.isoformat(), "channels": [],
                 "practice": None}
+    try:
+        practice.look_for_recordings(gate, today, wait=8 if force else 2.5)
+    except PracticeError:
+        pass  # ticked off by hand a moment ago
     # Local folder checks are cheap: run them on every call, never cached.
     rec_rows = [check_recording_today(r, today) for r in gate["recordings"]]
     yt = _channels_status(gate, today, force)

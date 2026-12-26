@@ -220,6 +220,77 @@ class Recordings(Base):
         self.assertEqual([(r["title"], r["code"]) for r in self.p.recording_rows(gate, DAY)], [("Old", False)])
 
 
+class ByItself(Base):
+    """Recordings that tick themselves off through a list on the web."""
+    LINK = "https://docs.google.com/spreadsheets/d/AbC_-1/edit?usp=sharing"
+
+    def setUp(self):
+        super().setUp()
+        self.page, self.asked = "", []
+        self.p.signal = practice.Signal(self.fetch, clock=lambda: self.now)
+        self.on(recordings="Short | https://example.com/a | code\nMed | https://example.com/b | code\nTick me",
+                signal=self.LINK)
+
+    def fetch(self, url):
+        self.asked.append(url)
+        if isinstance(self.page, Exception):
+            raise self.page
+        return self.page
+
+    def look(self, day=DAY):
+        self.now += practice.SIGNAL_TTL
+        self.p.look_for_recordings(self.gate, day)
+        return [r["done"] for r in self.p.recording_rows(self.gate, day)]
+
+    def code(self, page, day=DAY):
+        return "c" + practice.day_code(f"https://example.com/{page}", day.isoformat())
+
+    def test_each_one_ticks_itself_off_on_its_own_day(self):
+        yesterday = DAY - timedelta(days=1)
+        self.page = f"day,code\n{yesterday},{self.code('a', yesterday)}\n"
+        self.assertEqual(self.look(), [False, False, False])
+        self.page += f"{DAY},{self.code('b')}\n"
+        self.assertEqual(self.look(), [False, True, False])
+        self.page += f"{DAY},{self.code('a')}\n"
+        self.assertEqual(self.look(), [True, True, False])  # no code, no guessing
+        self.assertEqual(self.look(DAY + timedelta(days=1)), [False, False, False])
+        self.assertEqual(self.asked[0], "https://docs.google.com/spreadsheets/d/AbC_-1/export?format=csv")
+
+    def test_it_stops_looking_when_done_and_does_not_look_too_often(self):
+        self.page = self.code("a") + "," + self.code("b")
+        self.look()
+        n = len(self.asked)
+        self.look()
+        self.assertEqual(len(self.asked), n)
+        self.p.look_for_recordings(self.gate, DAY + timedelta(days=1))
+        self.p.look_for_recordings(self.gate, DAY + timedelta(days=1))
+        self.assertEqual(len(self.asked), n + 1)
+
+    def test_when_the_list_cannot_be_read_the_code_still_works(self):
+        self.page = ValueError("it isn't open to anyone with the link")
+        self.assertEqual(self.look(), [False, False, False])
+        row = self.p.recording_rows(self.gate, DAY)[0]
+        self.assertFalse(row["auto"])
+        self.assertIn("isn't open to anyone", row["detail"])
+        self.p.mark_recorded(self.gate, DAY, "Short", self.code("a")[1:])
+        self.page = self.code("b")
+        self.assertEqual(self.look(), [True, True, False])
+
+    def test_a_slow_list_does_not_hold_up_the_feed(self):
+        gate_open = threading.Event()
+        self.addCleanup(gate_open.set)
+        self.p.signal = practice.Signal(lambda url: gate_open.wait(5) and self.code("a"), clock=lambda: self.now)
+        self.p.look_for_recordings(self.gate, DAY, wait=.05)
+        self.assertFalse(self.p.recording_rows(self.gate, DAY)[0]["done"])
+        gate_open.set()
+        self.p.look_for_recordings(self.gate, DAY)
+        self.assertTrue(self.p.recording_rows(self.gate, DAY)[0]["done"])
+
+    def test_only_https_links(self):
+        with self.assertRaises(PracticeError):
+            self.on(signal="file:///etc/passwd")
+
+
 class OverHttp(unittest.TestCase):
     """The real server, on a spare port, with its files in a temporary folder."""
 
