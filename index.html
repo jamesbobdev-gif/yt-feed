@@ -245,7 +245,17 @@
     outline: none; font-size: 14px;
   }
   .gate-row .detail a { color: var(--green); }
-  .gate-row .detail button { display: block; margin-top: 8px; padding: 6px 14px; font-size: 13px; }
+  .gate-row form { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .gate-row form input {
+    flex: 1; min-width: 150px; padding: 8px 12px; border-radius: 8px; font: inherit; font-size: 14px;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); outline: none;
+  }
+  .gate-row form input:focus { border-color: var(--pink); box-shadow: 0 0 0 3px var(--pink-soft); }
+  .gate-row form button { padding: 7px 14px; font-size: 13px; }
+  .gate-row details { margin-top: 10px; color: var(--muted); font-size: 13px; }
+  .gate-row summary { cursor: pointer; width: fit-content; }
+  .gate-row .oops { color: var(--pink-2); font-size: 13px; margin-top: 8px; }
+  .gate-row .oops:empty { display: none; }
 
   #settings {
     margin: auto; width: min(620px, 94vw); max-height: 92vh; overflow-y: auto; padding: 24px;
@@ -262,7 +272,8 @@
     font: inherit; font-size: 14px;
   }
   #settings input[type=number] { width: 90px; }
-  #settings textarea { min-height: 220px; resize: vertical; }
+  #settings textarea { min-height: 200px; resize: vertical; }
+  #settings #setDaily { min-height: 76px; font-family: var(--mono); font-size: 12.5px; }
   #settings .actions { display: flex; gap: 12px; margin-top: 20px; align-items: center; flex-wrap: wrap; }
   #setMsg { color: var(--pink-2); font-size: 13px; }
 
@@ -422,10 +433,10 @@
     <label>Paragraphs to learn
       <textarea id="setText" placeholder="# Intro&#10;Hey, what's going on? …&#10;&#10;# Second part&#10;…"></textarea></label>
     <p class="hint">Leave a blank line between paragraphs. A line starting with # names the next one. You get one paragraph a day, in order. Words in (brackets) are cues you don't have to say. The text stays on this computer.</p>
-    <label><input id="setShort" type="checkbox"> Also ask for today's Short</label>
-    <label>Link to where you record it
-      <input id="setUrl" type="url" placeholder="https://"></label>
-    <p class="hint">The feed can't see that page, so you mark the Short as recorded yourself.</p>
+    <label>Recordings to finish every day
+      <textarea id="setDaily" spellcheck="false" placeholder="Daily Short | https://link-to-your-recorder | code"></textarea></label>
+    <p class="hint">One per line: name | link | code. Leave out the word code if your recorder doesn't show a daily code, and you'll tick that one off yourself.</p>
+    <label id="setFoldersRow"><input id="setFolders" type="checkbox"> Also ask for a recording saved in my folder on this PC</label>
     <p class="hint">Chrome and Edge turn your speech into text on Google's or Microsoft's servers.</p>
     <div class="actions">
       <button id="setSave" type="submit" class="btn-pink">Save</button>
@@ -577,23 +588,58 @@ function renderGate() {
       code.textContent = m[2].replace(/\//g, "\\");
       detail.appendChild(code);
     } else detail.textContent = text;
-    if (c.kind === "shorts" && !c.done) {
-      if (/^https?:\/\//.test(c.url || "")) {
-        const a = document.createElement("a");
-        a.href = c.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the recorder";
-        detail.append(" ", a);
-      }
-      const b = document.createElement("button");
-      b.className = "btn-quiet"; b.textContent = "I recorded today's Short";
-      b.onclick = async () => {
-        b.disabled = true;
-        await post("/api/practice/short").catch(e => { $("#gateMsg").textContent = e.message; });
-        await gateChanged();
-      };
-      detail.appendChild(b);
-    }
+    if (c.kind === "daily" && !c.done) r.children[1].append(...dailyControls(c, detail));
     rows.appendChild(r);
   }
+}
+
+// What a daily recording needs: its link, the code (or a tick), and a way out.
+function dailyControls(c, detail) {
+  if (/^https?:\/\//.test(c.url || "")) {
+    const a = document.createElement("a");
+    a.href = c.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the recorder";
+    detail.append(" ", a);
+  }
+  const oops = document.createElement("div");
+  oops.className = "oops"; oops.setAttribute("role", "alert");
+  const form = (label, input, send) => {
+    const f = document.createElement("form"), b = document.createElement("button");
+    b.className = "btn-quiet"; b.textContent = label;
+    if (input) f.append(input);
+    f.append(b);
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      b.disabled = true; oops.textContent = "";
+      try { await send(); await gateChanged(); }
+      catch (e) { oops.textContent = e.message; b.disabled = false; }
+    };
+    return f;
+  };
+  const box = (hint, name) => {
+    const i = document.createElement("input");
+    i.placeholder = hint; i.autocomplete = "off"; i.maxLength = 200;
+    i.setAttribute("aria-label", `${name}: ${c.title}`);
+    return i;
+  };
+  const code = c.code ? box("Today's 6-digit code", "Code") : null;
+  if (code) code.inputMode = "numeric";
+  const done = form(c.code ? "Enter code" : "I recorded it", code,
+    () => post("/api/practice/recorded", { title: c.title, code: code?.value || "" }));
+
+  const out = document.createElement("details"), sum = document.createElement("summary");
+  sum.textContent = "Can't record this today?";
+  const waiting = c.skip_wait !== null && c.skip_wait !== undefined;
+  const why = document.createElement("p");
+  why.textContent = !waiting ? "Say why, wait 10 minutes, and this one is off for today."
+    : c.skip_wait > 0 ? `You can skip it in ${Math.ceil(c.skip_wait / 60)} min. Check again then.` : "The wait is over.";
+  out.open = waiting;
+  out.append(sum, why);
+  if (!waiting || c.skip_wait === 0) {
+    const reason = waiting ? null : box("Why not today?", "Reason");
+    out.append(form(waiting ? "Skip it today" : "Start the 10-minute wait", reason,
+      () => post("/api/practice/skip-recording", { title: c.title, reason: reason?.value || "" })));
+  }
+  return [done, oops, out];
 }
 
 async function refresh() {
@@ -903,7 +949,8 @@ $("#setOpen").onclick = async () => {
   try {
     const s = await (await fetch("/api/practice/settings")).json();
     $("#setOn").checked = s.enabled; $("#setRounds").value = s.rounds; $("#setText").value = s.text;
-    $("#setShort").checked = s.shorts_enabled; $("#setUrl").value = s.shorts_url;
+    $("#setDaily").value = s.recordings;
+    $("#setFolders").checked = s.folders; $("#setFoldersRow").hidden = !s.has_folders;
     $("#setMsg").textContent = "";
     $("#settings").showModal();
   } catch { $("#status").textContent = "Couldn't open the settings."; }
@@ -915,7 +962,7 @@ $("#setForm").onsubmit = async (ev) => {
   try {
     await post("/api/practice/settings", {
       enabled: $("#setOn").checked, rounds: $("#setRounds").value, text: $("#setText").value,
-      shorts_enabled: $("#setShort").checked, shorts_url: $("#setUrl").value,
+      recordings: $("#setDaily").value, folders: $("#setFolders").checked,
     });
     $("#settings").close();
     stopListening(); prMissed = new Set();

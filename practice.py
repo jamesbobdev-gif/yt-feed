@@ -13,7 +13,7 @@ import time
 from datetime import timedelta
 
 DEFAULTS = {"enabled": False, "rounds": 10, "match": 0.8, "typed_worth": 2}
-SHORTS_DEFAULTS = {"enabled": False, "title": "Say today's Short", "url": ""}
+MAX_RECORDINGS = 5
 MAX_ROUNDS = 50
 MAX_TEXT = 60_000
 MIN_WORDS = 8          # a paragraph shorter than this isn't worth a lock
@@ -160,6 +160,46 @@ def parse_paragraphs(text):
     return out
 
 
+# ---------------------------------------------------------------- daily recordings
+# Recordings made on a page this server can't read. A page can prove a take was
+# saved by showing the day's code (below); without that, you tick it off yourself.
+
+def day_code(url, day):
+    """The six digits a recorder page shows for `day` (YYYY-MM-DD) once a take is
+    saved. No secret: it stops an absent-minded tick, not someone who reads this.
+    The page works it out the same way, see README.md."""
+    h = 0x811C9DC5
+    for b in f"{url}|{day}".encode("utf-8"):
+        h = (h ^ b) * 0x01000193 & 0xFFFFFFFF
+    h = (h ^ h >> 16) * 0x85EBCA6B & 0xFFFFFFFF
+    h = (h ^ h >> 13) * 0xC2B2AE35 & 0xFFFFFFFF
+    h ^= h >> 16
+    return f"{h % 1_000_000:06d}"
+
+
+def parse_recordings(text):
+    """One per line: name | link | code. The link and the word "code" are optional."""
+    out = []
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        parts = [x.strip() for x in line.split("|")]
+        title, url = parts[0], parts[1] if len(parts) > 1 else ""
+        last = parts[2].lower() if len(parts) > 2 else ""
+        if not title or len(parts) > 3 or last not in ("", "code"):
+            raise PracticeError(f"\u201c{line.strip()[:60]}\u201d should look like: name | link | code")
+        if url and not re.match(r"https?://[^\s]+$", url):
+            raise PracticeError(f"The link for \u201c{title}\u201d has to start with https://")
+        if last and not url:
+            raise PracticeError(f"\u201c{title}\u201d needs its link, because the code depends on it")
+        if any(x["title"] == title for x in out):
+            raise PracticeError(f"\u201c{title}\u201d is there twice")
+        out.append({"title": title, "url": url, "code": bool(last)})
+    if len(out) > MAX_RECORDINGS:
+        raise PracticeError(f"Up to {MAX_RECORDINGS} recordings a day")
+    return out
+
+
 class PracticeError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
@@ -185,8 +225,14 @@ class Practice:
         return c
 
     @staticmethod
-    def shorts_config(gate):
-        return {**SHORTS_DEFAULTS, **(gate.get("shorts") or {})}
+    def daily(gate):
+        """The recordings asked for every day: [{title, url, code}], or []."""
+        if "daily_recordings" in gate:
+            return gate["daily_recordings"] or []
+        old = gate.get("shorts") or {}  # the first version had one, without a code
+        if not old.get("enabled"):
+            return []
+        return [{"title": old.get("title") or "Today's Short", "url": old.get("url", ""), "code": False}]
 
     def text(self):
         try:
@@ -272,15 +318,28 @@ class Practice:
                              f"of {st['rounds']} times")
         return row
 
-    def shorts_row(self, gate, today):
-        cfg = self.shorts_config(gate)
-        if not cfg["enabled"]:
-            return None
+    def recording_rows(self, gate, today):
+        """One checklist line for each daily recording."""
         with self.lock:
-            done = bool(self._today(self._log(), today).get("short"))
-        return {"id": "shorts", "kind": "shorts", "title": cfg["title"], "done": done,
-                "video": None, "error": None, "url": cfg["url"],
-                "detail": "You said it's recorded" if done else "Record it, then mark it here."}
+            log = self._log()
+            day = self._today(log, today)
+        rows = []
+        for item in self.daily(gate):
+            saved = (day.get("recorded") or {}).get(item["title"]) or {}
+            code = bool(item.get("code"))
+            wait = max(0, round(saved["skip_at"] - self.clock())) if saved.get("skip_at") else None
+            if saved.get("skipped"):
+                detail = "Skipped today: " + saved["skipped"]
+            elif saved.get("done"):
+                detail = "Recorded today" if saved.get("code") else "You said it's recorded"
+            else:
+                detail = "Record it, then type the code from the recorder." if code \
+                    else "Record it, then mark it here."
+            rows.append({"id": "daily:" + item["title"], "kind": "daily", "title": item["title"],
+                         "done": bool(saved.get("done")), "video": None, "error": None,
+                         "url": item.get("url", ""), "code": code, "skip_wait": wait,
+                         "detail": detail})
+        return rows
 
     def start(self, gate, today, mode):
         if mode not in FASTEST:
@@ -339,39 +398,68 @@ class Practice:
         with self.lock:
             log = self._log()
             day = self._today(log, today)
-            if not day.get("skip_at"):
-                reason = " ".join(str(reason).split())[:200]
-                if len(reason) < SKIP_REASON_MIN:
-                    raise PracticeError("Write a few words on why, so you'll see it later.")
-                day["skip_at"], day["skip_reason"] = self.clock() + SKIP_WAIT, reason
-            elif self.clock() < day["skip_at"]:
-                raise PracticeError("The wait isn't over yet", 409)
-            else:
-                day["done"], day["skipped"] = True, day.get("skip_reason") or "no reason given"
+            if self._skip_step(day, reason):
+                day["done"] = True
             self._save(log, today)
         return self.status(gate, today)
 
-    def mark_short(self, gate, today):
-        if not self.shorts_config(gate)["enabled"]:
-            raise PracticeError("The daily Short isn't part of your lock", 409)
+    def _recording(self, gate, log, today, title):
+        """(the recording's settings, its saved state for today) of one not done yet."""
+        item = next((x for x in self.daily(gate) if x["title"] == title), None)
+        if item is None:
+            raise PracticeError("That recording isn't part of your lock", 409)
+        saved = self._today(log, today).setdefault("recorded", {}).setdefault(title, {})
+        if saved.get("done"):
+            raise PracticeError("That one is already done", 409)
+        return item, saved
+
+    def mark_recorded(self, gate, today, title, code=""):
         with self.lock:
             log = self._log()
-            self._today(log, today)["short"] = True
+            item, saved = self._recording(gate, log, today, title)
+            if item.get("code"):
+                if re.sub(r"\D", "", str(code)) != day_code(item["url"], today.isoformat()):
+                    raise PracticeError("That isn't today's code. The recorder shows it once today's take is sent.")
+                saved["code"] = True
+            saved["done"] = True
             self._save(log, today)
 
+    def skip_recording(self, gate, today, title, reason):
+        """Same way out as skip(), for one recording."""
+        with self.lock:
+            log = self._log()
+            _, saved = self._recording(gate, log, today, title)
+            if self._skip_step(saved, reason):
+                saved["done"] = True
+            self._save(log, today)
+
+    def _skip_step(self, state, reason):
+        """First call: note the reason and start the wait. After the wait: skip."""
+        if not state.get("skip_at"):
+            reason = " ".join(str(reason).split())[:200]
+            if len(reason) < SKIP_REASON_MIN:
+                raise PracticeError("Write a few words on why, so you'll see it later.")
+            state["skip_at"], state["skip_reason"] = self.clock() + SKIP_WAIT, reason
+            return False
+        if self.clock() < state["skip_at"]:
+            raise PracticeError("The wait isn't over yet", 409)
+        state["skipped"] = state.get("skip_reason") or "no reason given"
+        return True
+
     def settings(self, gate):
-        cfg, shorts = self.config(gate), self.shorts_config(gate)
+        cfg = self.config(gate)
+        lines = (" | ".join(x for x in (i["title"], i.get("url"), "code" if i.get("code") else "") if x)
+                 for i in self.daily(gate))
         return {"enabled": cfg["enabled"], "rounds": cfg["rounds"], "text": self.text(),
-                "shorts_enabled": shorts["enabled"], "shorts_url": shorts["url"]}
+                "recordings": "\n".join(lines), "folders": bool(gate.get("recordings")),
+                "has_folders": bool(gate.get("recordings") or gate.get("recordings_off"))}
 
     def update(self, gate, today, new):
         """Change the settings in `gate` (the caller saves it). Making today's
         lock easier has to wait until today's lock is done."""
-        cfg, shorts = self.config(gate), self.shorts_config(gate)
+        cfg, old_text = self.config(gate), self.text()
         enabled = bool(new.get("enabled"))
-        shorts_enabled = bool(new.get("shorts_enabled"))
         text = str(new.get("text", ""))
-        url = str(new.get("shorts_url", "")).strip()
         try:
             rounds = int(new.get("rounds", cfg["rounds"]))
         except (TypeError, ValueError):
@@ -380,8 +468,7 @@ class Practice:
             raise PracticeError(f"Pick between 1 and {MAX_ROUNDS} times")
         if len(text) > MAX_TEXT:
             raise PracticeError("That's too much text")
-        if url and not re.match(r"https?://[^\s]+$", url):
-            raise PracticeError("The recorder link has to start with https://")
+        daily = parse_recordings(str(new.get("recordings", "")))
         paras = parse_paragraphs(text)
         if enabled and not paras:
             raise PracticeError("Paste at least one paragraph first")
@@ -389,15 +476,29 @@ class Practice:
             if p["words"] < MIN_WORDS:
                 raise PracticeError(f"\u201c{p['title']}\u201d has fewer than {MIN_WORDS} words to say. "
                                     "Join it to another paragraph.")
+        folders = bool(new.get("folders", bool(gate.get("recordings"))))
         with self.lock:
             st = self.status(gate, today)
             if st and not st["done"] and st["paragraph"]:
-                if not enabled or rounds < cfg["rounds"] or (st["count"] and text != self.text()):
+                if not enabled or rounds < cfg["rounds"] or (st["count"] and text != old_text):
                     raise PracticeError("Finish today's practice first, then you can change this.", 409)
-            short = self.shorts_row(gate, today)
-            if short and not short["done"] and not shorts_enabled:
-                raise PracticeError("Do today's Short first, then you can turn this off.", 409)
+            kept = {x["title"]: x for x in daily}
+            for row in self.recording_rows(gate, today):
+                now = kept.get(row["title"])
+                if not row["done"] and (now is None or (row["code"] and not now["code"])):
+                    raise PracticeError(f"Finish \u201c{row['title']}\u201d for today first, "
+                                        "then you can change it.", 409)
+            if gate.get("recordings") and not folders and not daily:
+                raise PracticeError("Add a daily recording above before you turn the folder check off.", 409)
+            if not (enabled or daily or folders or gate.get("channels")):
+                raise PracticeError("Keep at least one thing to do before videos open. "
+                                    "To switch the whole lock off, use gate.json.")
             self._write(self.text_file, text)
         gate["practice"] = {**(gate.get("practice") or {}), "enabled": enabled, "rounds": rounds}
-        gate["shorts"] = {**(gate.get("shorts") or {}), "enabled": shorts_enabled, "url": url}
+        gate["daily_recordings"] = daily
+        gate.pop("shorts", None)
+        if folders and not gate.get("recordings"):
+            gate["recordings"] = gate.pop("recordings_off", None) or []
+        elif not folders and gate.get("recordings"):
+            gate["recordings_off"], gate["recordings"] = gate["recordings"], []
         return gate

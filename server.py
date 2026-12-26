@@ -576,8 +576,8 @@ def _gate_status(force=False) -> dict:
     # Local folder checks are cheap: run them on every call, never cached.
     rec_rows = [check_recording_today(r, today) for r in gate["recordings"]]
     yt = _channels_status(gate, today, force)
-    said = [practice.row(gate, today), practice.shorts_row(gate, today)]
-    rows = [r for r in said if r] + rec_rows + yt["channels"]
+    said = practice.row(gate, today)
+    rows = ([said] if said else []) + practice.recording_rows(gate, today) + rec_rows + yt["channels"]
     return {
         "enabled": True,
         "practice": practice.status(gate, today),
@@ -775,8 +775,11 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(practice.finish(gate, today, data.get("transcript", "")))
                 if action == "skip":
                     return self.send_json(practice.skip(gate, today, data.get("reason", "")))
-                if action == "short":
-                    practice.mark_short(gate, today)
+                if action == "recorded":
+                    practice.mark_recorded(gate, today, data.get("title"), data.get("code", ""))
+                    return self.send_json({"ok": True})
+                if action == "skip-recording":
+                    practice.skip_recording(gate, today, data.get("title"), data.get("reason", ""))
                     return self.send_json({"ok": True})
                 if action == "settings":
                     save_gate(practice.update(gate, today, data))

@@ -69,7 +69,7 @@ class Count(Base):
     def test_off_until_switched_on(self):
         self.assertIsNone(self.p.status({}, DAY))
         self.assertIsNone(self.p.row({}, DAY))
-        self.assertIsNone(self.p.shorts_row({}, DAY))
+        self.assertEqual(self.p.recording_rows({}, DAY), [])
 
     def test_ten_rounds_open_the_day_and_the_next_paragraph_comes_tomorrow(self):
         self.on()
@@ -139,28 +139,85 @@ class WaysOut(Base):
         self.assertEqual((tomorrow["paragraph"]["title"], tomorrow["skips"], tomorrow["done"]), ("Opening", 1, False))
 
     def test_todays_lock_cannot_be_made_easier(self):
-        self.on(shorts_enabled=True)
-        easier = {"enabled": True, "rounds": 10, "text": TEXT, "shorts_enabled": True}
-        for change in ({"enabled": False}, {"rounds": 2}, {"shorts_enabled": False}):
-            with self.assertRaises(PracticeError):
-                self.p.update(self.gate, DAY, {**easier, **change})
-        self.p.update(self.gate, DAY, {**easier, "text": TEXT + "\nOne more paragraph to learn that is long enough here.\n"})
+        self.on(recordings=TWO_RECORDINGS)
+        same = {"enabled": True, "rounds": 10, "text": TEXT, "recordings": TWO_RECORDINGS}
+        for change in ({"enabled": False}, {"rounds": 2}, {"recordings": ""}, {"recordings": "Medicare"},
+                       {"recordings": TWO_RECORDINGS.replace(" | code", "")}):
+            with self.assertRaises(PracticeError, msg=change):
+                self.p.update(self.gate, DAY, {**same, **change})
+        self.p.update(self.gate, DAY, {**same, "text": TEXT + "\nOne more paragraph to learn that is long enough here.\n"})
+        self.p.update(self.gate, DAY, {**same, "recordings": TWO_RECORDINGS.replace("example.com/a", "example.com/b")})
         self.say(SAID_ONE)
         with self.assertRaises(PracticeError):
-            self.p.update(self.gate, DAY, {**easier, "text": "A b c d e f g h i j k."})
+            self.p.update(self.gate, DAY, {**same, "text": "A b c d e f g h i j k."})
 
     def test_bad_settings_are_refused(self):
         for bad in ({"text": ""}, {"text": "Too short."}, {"rounds": 0}, {"rounds": "x"},
-                    {"shorts_url": "javascript:alert(1)"}):
+                    {"recordings": "A | javascript:alert(1)"}, {"recordings": "A | https://x.y | codes"},
+                    {"recordings": "A | code"}, {"recordings": "A\nA"}, {"recordings": "| https://x.y"},
+                    {"recordings": "a\nb\nc\nd\ne\nf"}):
             with self.assertRaises(PracticeError, msg=bad):
                 self.on(**bad)
         self.assertEqual(self.gate, {})
 
-    def test_short_is_marked_for_one_day(self):
-        self.on(shorts_enabled=True, shorts_url="https://example.com/recorder")
-        self.p.mark_short(self.gate, DAY)
-        self.assertTrue(self.p.shorts_row(self.gate, DAY)["done"])
-        self.assertFalse(self.p.shorts_row(self.gate, DAY + timedelta(days=1))["done"])
+    def test_folder_check_can_be_swapped_for_daily_recordings_and_back(self):
+        folders = [{"title": "Rec", "folder": "~/x"}]
+        self.gate["recordings"] = folders
+        self.on()
+        self.assertEqual(self.gate["recordings"], folders)
+        with self.assertRaises(PracticeError):  # not without something in its place
+            self.on(folders=False)
+        self.on(folders=False, recordings=TWO_RECORDINGS)
+        self.assertEqual(self.gate["recordings"], [])
+        self.assertEqual(self.p.settings(self.gate)["recordings"], TWO_RECORDINGS)
+        self.on(folders=True, recordings=TWO_RECORDINGS)
+        self.assertEqual(self.gate["recordings"], folders)
+
+
+TWO_RECORDINGS = "Short | https://example.com/a | code\nMedicare"
+
+
+class Recordings(Base):
+    def done(self, day=DAY):
+        return [r["done"] for r in self.p.recording_rows(self.gate, day)]
+
+    def test_each_recording_is_its_own_line_and_lasts_one_day(self):
+        self.on(recordings=TWO_RECORDINGS)
+        self.assertEqual(self.done(), [False, False])
+        self.p.mark_recorded(self.gate, DAY, "Medicare")
+        self.assertEqual(self.done(), [False, True])
+        for wrong in ("", "123456", practice.day_code("https://example.com/a", "2026-12-27"),
+                      practice.day_code("https://example.com/b", "2026-12-28")):
+            with self.assertRaises(PracticeError, msg=wrong):
+                self.p.mark_recorded(self.gate, DAY, "Short", wrong)
+        good = practice.day_code("https://example.com/a", "2026-12-28")
+        self.p.mark_recorded(self.gate, DAY, "Short", f" {good[:3]} {good[3:]}")
+        self.assertEqual(self.done(), [True, True])
+        self.assertEqual(self.done(DAY + timedelta(days=1)), [False, False])
+        with self.assertRaises(PracticeError):
+            self.p.mark_recorded(self.gate, DAY, "Something else")
+
+    def test_code_is_the_one_the_page_works_out(self):
+        # The same values come out of the JavaScript in README.md.
+        self.assertEqual(practice.day_code("https://example.com/a", "2026-12-28"), "821319")
+        self.assertEqual(practice.day_code("https://example.com/a", "2026-12-29"), "223638")
+
+    def test_one_recording_can_be_skipped_after_a_wait(self):
+        self.on(recordings=TWO_RECORDINGS)
+        with self.assertRaises(PracticeError):
+            self.p.skip_recording(self.gate, DAY, "Short", "no")
+        self.p.skip_recording(self.gate, DAY, "Short", "the page is down")
+        self.assertEqual(self.p.recording_rows(self.gate, DAY)[0]["skip_wait"], practice.SKIP_WAIT)
+        with self.assertRaises(PracticeError):
+            self.p.skip_recording(self.gate, DAY, "Short", "")
+        self.now += practice.SKIP_WAIT
+        self.p.skip_recording(self.gate, DAY, "Short", "")
+        self.assertEqual(self.done(), [True, False])
+        self.assertIn("the page is down", self.p.recording_rows(self.gate, DAY)[0]["detail"])
+
+    def test_the_first_versions_single_short_still_works(self):
+        gate = {"shorts": {"enabled": True, "title": "Old", "url": "https://example.com"}}
+        self.assertEqual([(r["title"], r["code"]) for r in self.p.recording_rows(gate, DAY)], [("Old", False)])
 
 
 class OverHttp(unittest.TestCase):
@@ -197,17 +254,22 @@ class OverHttp(unittest.TestCase):
         c.close()
         return r.status, json.loads(raw) if raw[:1] in b"{[" else raw
 
-    def test_feed_opens_only_after_practice_and_the_short(self):
+    def test_feed_opens_only_after_practice_and_both_recordings(self):
         feed = "/api/feed?id=UC" + "a" * 22
-        on = {"enabled": True, "rounds": 2, "text": TEXT, "shorts_enabled": True, "shorts_url": ""}
+        on = {"enabled": True, "rounds": 2, "text": TEXT, "recordings": TWO_RECORDINGS}
         self.assertEqual(self.call("POST", "/api/practice/settings", on)[0], 200)
         self.assertEqual(self.call("GET", feed)[0], 423)
         for _ in range(2):
             self.assertEqual(self.call("POST", "/api/practice/start", {"mode": "voice"})[0], 200)
             self.now += 60
             self.assertTrue(self.call("POST", "/api/practice/round", {"transcript": SAID_ONE})[1]["passed"])
-        self.assertEqual(self.call("GET", feed)[0], 423)  # the Short is still missing
-        self.assertEqual(self.call("POST", "/api/practice/short", {})[0], 200)
+        self.assertEqual(self.call("GET", feed)[0], 423)
+        self.assertEqual(self.call("POST", "/api/practice/recorded", {"title": "Medicare"})[0], 200)
+        self.assertEqual(self.call("GET", feed)[0], 423)  # one recording isn't enough
+        short = {"title": "Short", "code": "000000"}
+        self.assertEqual(self.call("POST", "/api/practice/recorded", short)[0], 400)
+        short["code"] = practice.day_code("https://example.com/a", server.local_today().isoformat())
+        self.assertEqual(self.call("POST", "/api/practice/recorded", short)[0], 200)
         self.assertEqual(self.call("GET", feed), (200, []))
         self.assertEqual(self.call("GET", feed + "&all=1")[0], 200)
 
@@ -228,7 +290,7 @@ class OverHttp(unittest.TestCase):
         self.assertEqual([c["kind"] for c in status["channels"]], ["recording"])
 
     def test_other_websites_and_private_files_are_refused(self):
-        self.assertEqual(self.call("POST", "/api/practice/short", {}, Origin="https://evil.example")[0], 403)
+        self.assertEqual(self.call("POST", "/api/practice/recorded", {}, Origin="https://evil.example")[0], 403)
         for name in ("practice.txt", "practice-log.json", "practice.py", "gate.json"):
             self.assertEqual(self.call("GET", "/" + name)[0], 404, name)
         self.assertEqual(self.call("POST", "/api/practice/nope", {})[0], 404)
