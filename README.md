@@ -44,7 +44,7 @@ open until midnight.
 
 Learning a script? The Videos feed can also stay locked until you've said one
 paragraph of it out loud, 10 times by default. It's **off** until you press
-**Practice** at the top, paste your paragraphs and switch it on.
+**Daily lock** at the top, tick practice, paste your paragraphs and switch it on.
 
 - **One paragraph a day**, in order. It moves on only after a finished day.
 - **Say it** in Chrome or Edge: press Start speaking, say it, press Done. A round
@@ -60,6 +60,9 @@ paragraph of it out loud, 10 times by default. It's **off** until you press
   a Google Sheet open to anyone with the link. When a recorder adds the day's
   code there as `c123456`, that recording ticks itself off within a minute. The
   list holds only numbers, and typing the code still works if it can't be read.
+- **Practice somewhere else**: if another page of yours does the practicing and shows
+  a code when you're done, untick practice here and add that page to the daily list.
+  My Feed then shows no paragraph, only whether it's done.
 - **Can't practice today?** Give a reason, wait 10 minutes, and practice is off
   for the day. The paragraph returns tomorrow and the skip is shown for 30 days.
 - Practice also works during the nightly curfew, so it can be done before videos

@@ -360,7 +360,7 @@ class Practice:
         if st["skipped"]:
             row["detail"] = "Skipped today: " + st["skipped"]
         elif not st["paragraph"]:
-            row["detail"] = "No paragraphs yet. Press Practice at the top and paste them in."
+            row["detail"] = "No paragraphs yet. Press Daily lock at the top and paste them in."
         else:
             row["detail"] = (f"{st['paragraph']['title']}, {min(st['count'], st['rounds'])} "
                              f"of {st['rounds']} times")
@@ -379,14 +379,14 @@ class Practice:
             if saved.get("skipped"):
                 detail = "Skipped today: " + saved["skipped"]
             elif saved.get("done"):
-                detail = "Recorded today" if saved.get("code") else "You said it's recorded"
+                detail = "Done today" if saved.get("code") else "You said it's done"
             elif code and link:
-                detail = "This ticks itself off about a minute after you send it."
+                detail = "Ticks itself off about a minute after you finish."
                 if self.signal.problem and self.signal.link == link:
-                    detail = f"Couldn't look for your recording ({self.signal.problem}). Type the code instead."
+                    detail = f"Couldn't check by itself ({self.signal.problem}). Type the code instead."
             else:
-                detail = "Record it, then type the code from the recorder." if code \
-                    else "Record it, then mark it here."
+                detail = "Finish it there, then type the code it shows." if code \
+                    else "Do it, then mark it here."
             rows.append({"id": "daily:" + item["title"], "kind": "daily", "title": item["title"],
                          "done": bool(saved.get("done")), "video": None, "error": None,
                          "url": item.get("url", ""), "code": code, "skip_wait": wait,
@@ -472,7 +472,7 @@ class Practice:
             item, saved = self._recording(gate, log, today, title)
             if item.get("code"):
                 if re.sub(r"\D", "", str(code)) != day_code(item["url"], today.isoformat()):
-                    raise PracticeError("That isn't today's code. The recorder shows it once today's take is sent.")
+                    raise PracticeError("That isn't today's code. The page shows it once today's is done.")
                 saved["code"] = True
             saved["done"] = True
             self._save(log, today)
@@ -548,7 +548,10 @@ class Practice:
         folders = bool(new.get("folders", bool(gate.get("recordings"))))
         with self.lock:
             st = self.status(gate, today)
-            if st and not st["done"] and st["paragraph"]:
+            # Practicing on another page instead is a swap, not a way out: its code is asked for today.
+            before = {x["title"] for x in self.daily(gate)}
+            swapped = not enabled and any(x["code"] and x["title"] not in before for x in daily)
+            if st and not st["done"] and st["paragraph"] and not swapped:
                 if not enabled or rounds < cfg["rounds"] or (st["count"] and text != old_text):
                     raise PracticeError("Finish today's practice first, then you can change this.", 409)
             kept = {x["title"]: x for x in daily}
@@ -558,7 +561,7 @@ class Practice:
                     raise PracticeError(f"Finish \u201c{row['title']}\u201d for today first, "
                                         "then you can change it.", 409)
             if gate.get("recordings") and not folders and not daily:
-                raise PracticeError("Add a daily recording above before you turn the folder check off.", 409)
+                raise PracticeError("Add something to finish every day before you turn the folder check off.", 409)
             if not (enabled or daily or folders or gate.get("channels")):
                 raise PracticeError("Keep at least one thing to do before videos open. "
                                     "To switch the whole lock off, use gate.json.")

@@ -368,7 +368,7 @@
     <input id="addInput" placeholder="Add a channel: @handle or any YouTube URL" autocomplete="off">
     <button id="addBtn" type="submit">Add</button>
   </form>
-  <button id="setOpen" type="button" class="btn-quiet">Practice</button>
+  <button id="setOpen" type="button" class="btn-quiet">Daily lock</button>
   <span id="status"></span>
 </header>
 
@@ -427,20 +427,21 @@
 
 <dialog id="settings" aria-labelledby="setTitle">
   <form id="setForm">
-    <h2 id="setTitle">Practice before videos</h2>
-    <label><input id="setOn" type="checkbox"> Lock videos until I've said a paragraph out loud</label>
+    <h2 id="setTitle">Before videos open</h2>
+    <label><input id="setOn" type="checkbox"> Practice a paragraph out loud here, in My Feed</label>
+    <div id="setPractice">
     <label>Times to say it<br><input id="setRounds" type="number" min="1" max="50" required></label>
     <label>Paragraphs to learn
       <textarea id="setText" placeholder="# Intro&#10;Hey, what's going on? …&#10;&#10;# Second part&#10;…"></textarea></label>
-    <p class="hint">Leave a blank line between paragraphs. A line starting with # names the next one. You get one paragraph a day, in order. Words in (brackets) are cues you don't have to say. The text stays on this computer.</p>
-    <label>Recordings to finish every day
+    <p class="hint">Leave a blank line between paragraphs. A line starting with # names the next one. You get one paragraph a day, in order. Words in (brackets) are cues you don't have to say. The text stays on this computer. Chrome and Edge turn your speech into text on Google's or Microsoft's servers.</p>
+    </div>
+    <label>Things to finish every day
       <textarea id="setDaily" spellcheck="false" placeholder="Daily Short | https://link-to-your-recorder | code"></textarea></label>
-    <p class="hint">One per line: name | link | code. Leave out the word code if your recorder doesn't show a daily code, and you'll tick that one off yourself.</p>
+    <p class="hint">One per line: name | link | code. Leave out the word code if the page doesn't show a daily code, and you'll tick that one off yourself.</p>
     <label>Link that ticks them off by itself
       <input id="setSignal" type="url" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
-    <p class="hint">Optional. A sheet that your recorders write each day's code to, open to anyone with the link. The codes keep working without it.</p>
+    <p class="hint">Optional. A sheet that those pages write each day's code to, open to anyone with the link. The codes keep working without it.</p>
     <label id="setFoldersRow"><input id="setFolders" type="checkbox"> Also ask for a recording saved in my folder on this PC</label>
-    <p class="hint">Chrome and Edge turn your speech into text on Google's or Microsoft's servers.</p>
     <div class="actions">
       <button id="setSave" type="submit" class="btn-pink">Save</button>
       <button id="setClose" type="button" class="btn-quiet">Cancel</button>
@@ -600,7 +601,7 @@ function renderGate() {
 function dailyControls(c, detail) {
   if (/^https?:\/\//.test(c.url || "")) {
     const a = document.createElement("a");
-    a.href = c.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the recorder";
+    a.href = c.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open it";
     detail.append(" ", a);
   }
   const oops = document.createElement("div");
@@ -626,17 +627,17 @@ function dailyControls(c, detail) {
   };
   const code = c.code ? box("Today's 6-digit code", "Code") : null;
   if (code) code.inputMode = "numeric";
-  let done = form(c.code ? "Enter code" : "I recorded it", code,
+  let done = form(c.code ? "Enter code" : "I did it", code,
     () => post("/api/practice/recorded", { title: c.title, code: code?.value || "" }));
   if (c.auto) {  // it ticks itself off; the code is only the backup
     const box = document.createElement("details"), s = document.createElement("summary");
-    s.textContent = "Recorded it, but it's still here?";
+    s.textContent = "Did it, but it's still here?";
     box.append(s, done);
     done = box;
   }
 
   const out = document.createElement("details"), sum = document.createElement("summary");
-  sum.textContent = "Can't record this today?";
+  sum.textContent = "Can't do this today?";
   const waiting = c.skip_wait !== null && c.skip_wait !== undefined;
   const why = document.createElement("p");
   why.textContent = !waiting ? "Say why, wait 10 minutes, and this one is off for today."
@@ -681,7 +682,7 @@ function render() {
   if (gated) renderGate();
   // Practice also shows during the curfew, so it can be done before videos open.
   const practising = section === "videos" && !!gate?.practice?.paragraph && !gate.practice.done;
-  if (!practising) stopListening();
+  if (!practising) { stopListening(); $("#prText").textContent = ""; }
   $("#practice").hidden = !practising;
   if (practising) renderPractice();
   $("#musicList").hidden = section !== "music";
@@ -960,10 +961,12 @@ $("#setOpen").onclick = async () => {
     $("#setOn").checked = s.enabled; $("#setRounds").value = s.rounds; $("#setText").value = s.text;
     $("#setDaily").value = s.recordings; $("#setSignal").value = s.signal;
     $("#setFolders").checked = s.folders; $("#setFoldersRow").hidden = !s.has_folders;
+    $("#setPractice").hidden = !s.enabled;
     $("#setMsg").textContent = "";
     $("#settings").showModal();
   } catch { $("#status").textContent = "Couldn't open the settings."; }
 };
+$("#setOn").onchange = () => { $("#setPractice").hidden = !$("#setOn").checked; };
 $("#setClose").onclick = () => $("#settings").close();
 $("#setForm").onsubmit = async (ev) => {
   ev.preventDefault();

@@ -151,6 +151,21 @@ class WaysOut(Base):
         with self.assertRaises(PracticeError):
             self.p.update(self.gate, DAY, {**same, "text": "A b c d e f g h i j k."})
 
+    def test_practice_can_move_to_a_page_with_a_code_the_same_day(self):
+        self.on(recordings=TWO_RECORDINGS)
+        moved = TWO_RECORDINGS.strip() + "\nPitch | https://example.com/p"
+        off = {"enabled": False, "rounds": 10, "text": ""}
+        for not_a_swap in (TWO_RECORDINGS, moved):  # nothing new, or nothing that proves it
+            with self.assertRaises(PracticeError):
+                self.p.update(self.gate, DAY, {**off, "recordings": not_a_swap})
+        self.p.update(self.gate, DAY, {**off, "recordings": moved + " | code"})
+        self.assertIsNone(self.p.status(self.gate, DAY))   # no paragraph reaches the page
+        self.assertEqual(self.p.settings(self.gate)["text"], "")
+        row = self.p.recording_rows(self.gate, DAY)[-1]
+        self.assertEqual((row["title"], row["done"], row["code"]), ("Pitch", False, True))
+        self.p.mark_recorded(self.gate, DAY, "Pitch", practice.day_code("https://example.com/p", DAY.isoformat()))
+        self.assertTrue(self.p.recording_rows(self.gate, DAY)[-1]["done"])
+
     def test_bad_settings_are_refused(self):
         for bad in ({"text": ""}, {"text": "Too short."}, {"rounds": 0}, {"rounds": "x"},
                     {"recordings": "A | javascript:alert(1)"}, {"recordings": "A | https://x.y | codes"},
