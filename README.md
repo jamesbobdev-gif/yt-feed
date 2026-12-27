@@ -63,8 +63,8 @@ paragraph of it out loud, 10 times by default. It's **off** until you press
 - **Practice somewhere else**: if another page of yours does the practicing and shows
   a code when you're done, untick practice here and add that page to the daily list.
   My Feed then shows no paragraph, only whether it's done.
-- **Can't practice today?** Give a reason, wait 10 minutes, and practice is off
-  for the day. The paragraph returns tomorrow and the skip is shown for 30 days.
+- **No skipping**: every item has to be done, every day. The only way round it is
+  the off switch in `gate.json`.
 - Practice also works during the nightly curfew, so it can be done before videos
   open. Until today's is done, the lock can't be made easier from the page.
 

@@ -235,15 +235,6 @@
     color: var(--text); font: inherit; outline: none;
   }
   #prType:focus { border-color: var(--pink); box-shadow: 0 0 0 3px var(--pink-soft); }
-  #practice details { margin-top: 24px; color: var(--muted); font-size: 13px; }
-  #practice summary { cursor: pointer; width: fit-content; }
-  #practice summary:hover { color: var(--text); }
-  #prSkipForm { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-  #prSkipForm input {
-    flex: 1; min-width: 200px; padding: 9px 14px; border-radius: 8px;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
-    outline: none; font-size: 14px;
-  }
   .gate-row .detail a { color: var(--green); }
   .gate-row form { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
   .gate-row form input {
@@ -393,14 +384,6 @@
     <button id="prPeek" class="btn-quiet">Hold to peek</button>
     <button id="prMode" class="btn-quiet">Type it instead</button>
   </div>
-  <details id="prSkip">
-    <summary>Can't practice today?</summary>
-    <p class="lead" id="prSkipLead"></p>
-    <form id="prSkipForm">
-      <input id="prReason" placeholder="Why not today?" autocomplete="off" maxlength="200">
-      <button type="submit" class="btn-quiet">Start the 10-minute wait</button>
-    </form>
-  </details>
 </div>
 <div id="gate" class="notice" hidden>
   <p class="eyebrow" id="gateDate"></p>
@@ -597,7 +580,7 @@ function renderGate() {
   }
 }
 
-// What a daily recording needs: its link, the code (or a tick), and a way out.
+// What a daily recording needs: its link, and the code or a tick.
 function dailyControls(c, detail) {
   if (/^https?:\/\//.test(c.url || "")) {
     const a = document.createElement("a");
@@ -635,21 +618,7 @@ function dailyControls(c, detail) {
     box.append(s, done);
     done = box;
   }
-
-  const out = document.createElement("details"), sum = document.createElement("summary");
-  sum.textContent = "Can't do this today?";
-  const waiting = c.skip_wait !== null && c.skip_wait !== undefined;
-  const why = document.createElement("p");
-  why.textContent = !waiting ? "Say why, wait 10 minutes, and this one is off for today."
-    : c.skip_wait > 0 ? `You can skip it in ${Math.ceil(c.skip_wait / 60)} min. Check again then.` : "The wait is over.";
-  out.open = waiting;
-  out.append(sum, why);
-  if (!waiting || c.skip_wait === 0) {
-    const reason = waiting ? null : box("Why not today?", "Reason");
-    out.append(form(waiting ? "Skip it today" : "Start the 10-minute wait", reason,
-      () => post("/api/practice/skip-recording", { title: c.title, reason: reason?.value || "" })));
-  }
-  return [done, oops, out];
+  return [done, oops];
 }
 
 async function refresh() {
@@ -817,16 +786,6 @@ function renderPractice() {
   $("#prMode").hidden = !Speech;
   $("#prMode").disabled = prBusy || !!ear;
   $("#prMode").textContent = prTyping ? "Say it instead" : "Type it instead";
-  const waiting = p.skip_wait !== null;
-  $("#prSkipLead").textContent =
-    (waiting ? (p.skip_wait > 0 ? `You can open your videos in ${Math.ceil(p.skip_wait / 60)} min. Practicing still works.`
-                                : "The wait is over. This paragraph comes back tomorrow.")
-             : "Say why, wait 10 minutes, and practice is off for today. This paragraph comes back tomorrow.")
-    + (p.skips ? ` Skipped ${p.skips} ${p.skips === 1 ? "day" : "days"} in the last 30.` : "");
-  $("#prReason").hidden = waiting;
-  const skipBtn = $("#prSkipForm button");
-  skipBtn.hidden = waiting && p.skip_wait > 0;
-  skipBtn.textContent = waiting ? "Skip practice today" : "Start the 10-minute wait";
 }
 
 function prSay(text, kind = "") { $("#prMsg").textContent = text; $("#prMsg").className = kind; }
@@ -944,15 +903,6 @@ for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => peek
 $("#prPeek").addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") peek(true); });
 $("#prPeek").addEventListener("keyup", () => peek(false));
 $("#prPeek").addEventListener("blur", () => peek(false));
-
-$("#prSkipForm").onsubmit = async (ev) => {
-  ev.preventDefault();
-  try {
-    gate.practice = await post("/api/practice/skip", { reason: $("#prReason").value });
-    prSay("");
-    if (gate.practice.done) await gateChanged(); else renderPractice();
-  } catch (e) { prSay(e.message, "bad"); }
-};
 
 /* ---------- practice settings ---------- */
 $("#setOpen").onclick = async () => {
@@ -1239,7 +1189,7 @@ async function recheckLock() {
   // One of several done: show it, unless something is being typed there.
   const typing = [...document.querySelectorAll("#gateRows input")].some(i => i.value || i === document.activeElement);
   if (!$("#gate").hidden && !typing && JSON.stringify(gate.channels) !== before) renderGate();
-  if (!$("#practice").hidden && gate.practice?.paragraph) renderPractice();  // the skip countdown
+  if (!$("#practice").hidden && gate.practice?.paragraph) renderPractice();
 }
 setInterval(recheckLock, 20 * 1000);
 document.addEventListener("visibilitychange", () => {

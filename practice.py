@@ -18,8 +18,6 @@ MAX_RECORDINGS = 5
 MAX_ROUNDS = 50
 MAX_TEXT = 60_000
 MIN_WORDS = 8          # a paragraph shorter than this isn't worth a lock
-SKIP_WAIT = 600        # seconds between asking to skip and the feed opening
-SKIP_REASON_MIN = 10   # characters
 KEEP_DAYS = 60
 SIGNAL_TTL = 15        # seconds between looks at the signal list
 # Nobody really speaks faster than 6 words a second or types faster than 3.
@@ -255,6 +253,11 @@ class PracticeError(Exception):
 
 # ---------------------------------------------------------------- the daily count
 
+def _really(state):
+    """Done, and not by the skip that older versions had: that one opens nothing."""
+    return bool(state.get("done")) and not state.get("skipped")
+
+
 class Practice:
     def __init__(self, folder, clock=time.time, signal=None):
         self.signal = signal or Signal()
@@ -336,13 +339,8 @@ class Practice:
             log = self._log()
             day = self._today(log, today)
             paras = parse_paragraphs(self.text())
-            since = (today - timedelta(days=30)).isoformat()
             st = {"count": day.get("count", 0), "rounds": cfg["rounds"], "match": cfg["match"],
-                  "typed_worth": cfg["typed_worth"], "done": bool(day.get("done")),
-                  "skipped": day.get("skipped"), "paragraph": None, "skip_wait": None,
-                  "skips": sum(1 for d, v in log["days"].items() if d >= since and v.get("skipped"))}
-            if day.get("skip_at"):
-                st["skip_wait"] = max(0, round(day["skip_at"] - self.clock()))
+                  "typed_worth": cfg["typed_worth"], "done": _really(day), "paragraph": None}
             if paras:
                 index, p = self._paragraph(log, day, paras)
                 st["paragraph"] = {"number": index + 1, "of": len(paras), "title": p["title"],
@@ -357,9 +355,7 @@ class Practice:
             return None
         row = {"id": "practice", "kind": "practice", "title": "Say today's paragraph",
                "done": st["done"], "video": None, "error": None, "detail": ""}
-        if st["skipped"]:
-            row["detail"] = "Skipped today: " + st["skipped"]
-        elif not st["paragraph"]:
+        if not st["paragraph"]:
             row["detail"] = "No paragraphs yet. Press Daily lock at the top and paste them in."
         else:
             row["detail"] = (f"{st['paragraph']['title']}, {min(st['count'], st['rounds'])} "
@@ -375,10 +371,8 @@ class Practice:
         for item in self.daily(gate):
             saved = (day.get("recorded") or {}).get(item["title"]) or {}
             code = bool(item.get("code"))
-            wait = max(0, round(saved["skip_at"] - self.clock())) if saved.get("skip_at") else None
-            if saved.get("skipped"):
-                detail = "Skipped today: " + saved["skipped"]
-            elif saved.get("done"):
+            done = _really(saved)
+            if done:
                 detail = "Done today" if saved.get("code") else "You said it's done"
             elif code and link:
                 detail = "Ticks itself off about a minute after you finish."
@@ -388,8 +382,8 @@ class Practice:
                 detail = "Finish it there, then type the code it shows." if code \
                     else "Do it, then mark it here."
             rows.append({"id": "daily:" + item["title"], "kind": "daily", "title": item["title"],
-                         "done": bool(saved.get("done")), "video": None, "error": None,
-                         "url": item.get("url", ""), "code": code, "skip_wait": wait,
+                         "done": done, "video": None, "error": None,
+                         "url": item.get("url", ""), "code": code,
                          "auto": bool(code and link and not self.signal.problem),
                          "detail": detail})
         return rows
@@ -420,7 +414,7 @@ class Practice:
             log = self._log()
             day = self._today(log, today)
             paras = parse_paragraphs(self.text())
-            if day.get("done") or not paras:
+            if _really(day) or not paras:
                 raise PracticeError("Nothing to practice right now", 409)
             index, p = self._paragraph(log, day, paras)
             mode, began = started
@@ -435,6 +429,7 @@ class Practice:
                 day["fails"] = 0
                 if day["count"] >= cfg["rounds"]:
                     day["done"] = True
+                    day.pop("skipped", None)
                     log["next"] = (index + 1) % len(paras)
             else:
                 day["fails"] = day.get("fails", 0) + 1
@@ -442,27 +437,13 @@ class Practice:
             return {"passed": passed, "score": round(share, 3), "missed": missed,
                     "detail": self.row(gate, today)["detail"], "practice": self.status(gate, today)}
 
-    def skip(self, gate, today, reason):
-        """The emergency way out: give a reason, wait ten minutes, then ask again.
-        The same paragraph comes back tomorrow."""
-        st = self.status(gate, today)
-        if st is None or st["done"]:
-            raise PracticeError("Nothing to skip right now", 409)
-        with self.lock:
-            log = self._log()
-            day = self._today(log, today)
-            if self._skip_step(day, reason):
-                day["done"] = True
-            self._save(log, today)
-        return self.status(gate, today)
-
     def _recording(self, gate, log, today, title):
         """(the recording's settings, its saved state for today) of one not done yet."""
         item = next((x for x in self.daily(gate) if x["title"] == title), None)
         if item is None:
             raise PracticeError("That recording isn't part of your lock", 409)
         saved = self._today(log, today).setdefault("recorded", {}).setdefault(title, {})
-        if saved.get("done"):
+        if _really(saved):
             raise PracticeError("That one is already done", 409)
         return item, saved
 
@@ -475,6 +456,7 @@ class Practice:
                     raise PracticeError("That isn't today's code. The page shows it once today's is done.")
                 saved["code"] = True
             saved["done"] = True
+            saved.pop("skipped", None)
             self._save(log, today)
 
     def look_for_recordings(self, gate, today, wait=2.5):
@@ -488,28 +470,6 @@ class Practice:
             code = day_code(r["url"], today.isoformat())
             if code in codes:
                 self.mark_recorded(gate, today, r["title"], code)
-
-    def skip_recording(self, gate, today, title, reason):
-        """Same way out as skip(), for one recording."""
-        with self.lock:
-            log = self._log()
-            _, saved = self._recording(gate, log, today, title)
-            if self._skip_step(saved, reason):
-                saved["done"] = True
-            self._save(log, today)
-
-    def _skip_step(self, state, reason):
-        """First call: note the reason and start the wait. After the wait: skip."""
-        if not state.get("skip_at"):
-            reason = " ".join(str(reason).split())[:200]
-            if len(reason) < SKIP_REASON_MIN:
-                raise PracticeError("Write a few words on why, so you'll see it later.")
-            state["skip_at"], state["skip_reason"] = self.clock() + SKIP_WAIT, reason
-            return False
-        if self.clock() < state["skip_at"]:
-            raise PracticeError("The wait isn't over yet", 409)
-        state["skipped"] = state.get("skip_reason") or "no reason given"
-        return True
 
     def settings(self, gate):
         cfg = self.config(gate)

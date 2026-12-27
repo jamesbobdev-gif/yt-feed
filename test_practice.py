@@ -125,19 +125,6 @@ class Count(Base):
 
 
 class WaysOut(Base):
-    def test_skip_needs_a_reason_and_a_wait_and_the_paragraph_returns(self):
-        self.on()
-        with self.assertRaises(PracticeError):
-            self.p.skip(self.gate, DAY, "no")
-        self.assertEqual(self.p.skip(self.gate, DAY, "I lost my voice")["skip_wait"], practice.SKIP_WAIT)
-        with self.assertRaises(PracticeError):
-            self.p.skip(self.gate, DAY, "")
-        self.now += practice.SKIP_WAIT
-        self.assertTrue(self.p.skip(self.gate, DAY, "")["done"])
-        self.assertIn("I lost my voice", self.p.row(self.gate, DAY)["detail"])
-        tomorrow = self.p.status(self.gate, DAY + timedelta(days=1))
-        self.assertEqual((tomorrow["paragraph"]["title"], tomorrow["skips"], tomorrow["done"]), ("Opening", 1, False))
-
     def test_todays_lock_cannot_be_made_easier(self):
         self.on(recordings=TWO_RECORDINGS)
         same = {"enabled": True, "rounds": 10, "text": TEXT, "recordings": TWO_RECORDINGS}
@@ -217,18 +204,23 @@ class Recordings(Base):
         self.assertEqual(practice.day_code("https://example.com/a", "2026-12-28"), "821319")
         self.assertEqual(practice.day_code("https://example.com/a", "2026-12-29"), "223638")
 
-    def test_one_recording_can_be_skipped_after_a_wait(self):
+    def test_a_skip_left_by_an_older_version_opens_nothing(self):
         self.on(recordings=TWO_RECORDINGS)
-        with self.assertRaises(PracticeError):
-            self.p.skip_recording(self.gate, DAY, "Short", "no")
-        self.p.skip_recording(self.gate, DAY, "Short", "the page is down")
-        self.assertEqual(self.p.recording_rows(self.gate, DAY)[0]["skip_wait"], practice.SKIP_WAIT)
-        with self.assertRaises(PracticeError):
-            self.p.skip_recording(self.gate, DAY, "Short", "")
-        self.now += practice.SKIP_WAIT
-        self.p.skip_recording(self.gate, DAY, "Short", "")
-        self.assertEqual(self.done(), [True, False])
-        self.assertIn("the page is down", self.p.recording_rows(self.gate, DAY)[0]["detail"])
+        old = {"skip_at": 1.0, "skip_reason": "no time today"}
+        for state in (old, {**old, "skipped": "no time today", "done": True}):  # waiting, and finished
+            log = {"next": 0, "days": {DAY.isoformat(): {**state, "recorded": {"Short": dict(state),
+                                                                               "Medicare": dict(state)}}}}
+            with open(self.p.log_file, "w") as f:
+                json.dump(log, f)
+            self.assertEqual(self.done(), [False, False])
+            self.assertFalse(self.p.row(self.gate, DAY)["done"])
+        # Doing them still works, and counts.
+        self.p.mark_recorded(self.gate, DAY, "Short", practice.day_code("https://example.com/a", DAY.isoformat()))
+        self.p.mark_recorded(self.gate, DAY, "Medicare")
+        self.assertEqual(self.done(), [True, True])
+        for _ in range(10):
+            self.say(SAID_ONE)
+        self.assertTrue(self.p.row(self.gate, DAY)["done"])
 
     def test_the_first_versions_single_short_still_works(self):
         gate = {"shorts": {"enabled": True, "title": "Old", "url": "https://example.com"}}

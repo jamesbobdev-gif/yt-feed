@@ -777,13 +777,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(practice.start(gate, today, data.get("mode")))
                 if action == "round":
                     return self.send_json(practice.finish(gate, today, data.get("transcript", "")))
-                if action == "skip":
-                    return self.send_json(practice.skip(gate, today, data.get("reason", "")))
                 if action == "recorded":
                     practice.mark_recorded(gate, today, data.get("title"), data.get("code", ""))
-                    return self.send_json({"ok": True})
-                if action == "skip-recording":
-                    practice.skip_recording(gate, today, data.get("title"), data.get("reason", ""))
                     return self.send_json({"ok": True})
                 if action == "settings":
                     save_gate(practice.update(gate, today, data))
